@@ -31,7 +31,7 @@
   <nav id="drawer" popover aria-label="Menu"></nav>
   <div id="offline-banner" class="banner" hidden>You're offline. Showing bags you've opened before; changes are disabled.</div>
   <main id="app" tabindex="-1"><p class="muted center">Loading…</p></main>
-  <footer class="muted center no-print">Updated Dec 23, 2026</footer>
+  <footer class="muted center no-print">Updated Dec 24, 2026</footer>
   <button type="button" id="fab" data-take-photo aria-label="Photograph a bag">
     <svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="currentColor" d="M9 3 7.2 5H4a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3.2L15 3H9zm3 5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9zm0 2a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z"/></svg>
   </button>
@@ -41,7 +41,8 @@
     <video id="camera-video" playsinline muted></video>
     <button type="button" id="camera-tap" aria-label="Take the picture"><span class="target"></span></button>
     <p id="camera-status" role="status"></p>
-    <div id="camera-picked" hidden><div class="shots"></div><button type="button" class="btn btn-primary" id="camera-done"></button></div>
+    <div id="camera-picked" hidden><div class="shots"></div><button type="button" class="btn" id="camera-next" hidden>Next bag</button><button type="button" class="btn btn-primary" id="camera-done"></button></div>
+    <div id="camera-modes" role="group" aria-label="Camera mode" hidden></div>
     <button type="button" id="camera-close" aria-label="Close camera">✕</button>
   </dialog>
   <dialog id="bulk-camera" aria-label="Photograph bags one by one">
