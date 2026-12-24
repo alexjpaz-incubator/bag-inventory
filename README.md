@@ -1,0 +1,99 @@
+# Bag Inventory
+
+Track what is in each physical bag (duffels, bins, totes) with photos and a QR label.
+Scan the label with your phone camera and the bag's page opens: where it lives, photos, and what's inside.
+Search for an item ("headlamp") to find which bag it is in and where that bag is.
+
+## What's in it
+
+- **Camera button**: opens a live camera with a target. Hold a bag steady and the app opens its entry by itself, or tap to take the picture. A tap with no match creates a new entry with a name and tags. The same camera reads the QR labels.
+- **Photos are looked up in the background**: a photo you tap to take shrinks into the lower corner, so you can go on using the app or photograph the next bag. Its toast turns into "Found!" or "New Bag!"; tap it to open the bag. The queue lives in the open page, so closing the app stops it.
+- **Easy to correct**: a match has "Not this bag", and a new entry has "Already have it?".
+- **Drawer**, from the button at the top right: bulk add, bulk edit, and starting an activity.
+- **Bulk add**: take a few pictures of each bag in turn, or upload a batch. Photos of the same bag are put together.
+- **Name**: tap it on the bag page to change it.
+- **Location, room, status and contents**: tap to pick any number from lists you edit in the app.
+- **Tags**, such as "pink flowers", that you can search by or pick from under **Filter** on the home page.
+- **Activities**, such as traveling or moving: tap "Start an activity" in the drawer, name it, choose which of your lists are active, pick the bags you need and get a checklist to tick off. Bags on an active list are on the checklist, also ones you add to the list later; untick a bag to leave it out this time.
+- **Lists**: make your own named lists of bags ("Beach bags"). On the home page each has a tab beside "All bags"; swipe sideways or tap a tab to change between them. A bag can be on several, also from its own page.
+- **Empty or planned**: a bag with no items and no contents shows as empty by itself. You can note what it will hold ("my pens"). Both show on its card, and search finds them.
+- **Archive**: put a bag away without losing anything. It leaves the gallery, search, lists and checklists and waits on the Archive page, where you can restore it. Its label and photos still find it. **Delete** removes a bag, its photos and its log for good.
+- **Reminders** to come back to a bag, with an optional note and date. They show on the home page and on checklists; the app sends no phone notifications.
+- **Duplicates**: mark a bag that was added twice as a duplicate of the other. Nothing else changes until you tap "Combine them"; "Not a duplicate" takes the mark off.
+- **Gallery** of bags with cover photo, location, item count and code, most recently changed first.
+- **Search** across item names and notes, bag names, locations, notes and codes.
+- **Bag page**: photos (taken with the phone camera, downscaled to 1600px JPEG in the browser), items with quantities, edit, move an item to another bag, delete.
+- **Activity log**: every bag page ends with a dated list of what changed on it, recorded by itself: name, location, room, status, contents, tags, items and photos.
+- **QR label** per bag (`/b/<code>/label`), printable, with the 6-character code in text too. Codes skip look-alike characters (no 0/O, 1/I/L).
+- **Installable PWA**: manifest, icons, service worker. Recently opened bags, the gallery and their photos stay readable offline. Edits need a connection.
+- **Private**: Cloudflare Access asks people to sign in and only lets in the emails you choose.
+
+## Groups, colors and bulk edit
+
+A bag has four tap-to-pick groups: location (a house, a trip), room, status (such as "Moving") and contents. Each is a column in `bags` holding "A, B"; the lists to pick from are in `choices`. Free-form tags are in `bag_tags`.
+
+Every badge has a color. New names in a group take the least used color, and tags take one from their own words ("pink flowers" is pink). Changing a color saves it in `colors`. The palette is `COLORS` in `src/worker.js` and `public/tags.js`, and `.c-*` in `styles.css`. `icons.js` picks icons by keyword.
+
+**Bulk edit** collects saved bags with the live camera, from QR labels or from a list, then changes them in one request to `/api/bulk`. Location and room are replaced; status, contents and tags are added or removed. Scanning there never adds a bag. Icons are from [Material Design Icons](https://pictogrammers.com) (Apache 2.0).
+
+## Pattern matching
+
+`src/vision.js` uses two Workers AI models:
+
+- `embeddinggemma-2` turns each saved photo into a fingerprint, stored in `photos.embedding`. A new photo is compared with all of them to shortlist the closest three bags.
+- `gemma-4-26b-a4b-it` looks at the new photo next to each shortlisted bag and says whether it is the same one. It also writes the name, tags and description of a new bag. To use another model, change `askVision`.
+
+Different prints can have similar fingerprints, so the shortlist never decides alone. Two bags in the same print may still be confused.
+
+Cost, measured in December 2026 (Workers AI includes 10,000 neurons a day): a fingerprint is 0.04 neurons, a side-by-side check 4 to 7, and a name with tags about 5. A photo is at most about 27. The live camera sends at most one frame a second for 45 seconds and stops after 6 side-by-side checks that say no (`public/camera.js`).
+
+If Workers AI is down or over the daily allowance, bags and photos still save. Missing fingerprints are filled in after a later lookup.
+
+## Stack
+
+Cloudflare Workers (API + static assets with SPA fallback), D1 (SQLite) for bags/items/photo records, R2 for photo files, Workers AI for matching and names.
+Front end is plain HTML/CSS/JS in `public/`, no build step.
+
+```
+src/worker.js          API, auth, QR code SVG, photo serving
+src/activity.js        activity log: what each change to a bag says
+src/vision.js          pattern matching, names and tags
+public/                index.html, app.js, styles.css, sw.js, manifest, icons
+                       tags.js (groups, badges, colors), icons.js, bulk-edit.js
+                       plans.js (activities, reminders)
+                       bag-lists.js (your own lists, swiping between them)
+                       archive.js (archiving, restoring and deleting a bag)
+                       bag-picker.js (the page to name something and tick its bags)
+                       duplicates.js (marking a bag as a duplicate)
+                       camera.js (live camera), capture.js (saving photos, the queue)
+                       photo-queue.js (the camera button's photos, shown in the corner)
+migrations/            D1 schema
+scripts/provision.mjs  creates the D1 database and R2 bucket if missing
+test/api.test.mjs      end-to-end API test against local wrangler dev
+```
+
+## Run locally
+
+```sh
+npm install
+npm run dev        # http://localhost:8787, local D1 and R2
+npm test
+```
+
+Local dev has no Workers AI, so matching is unavailable there. Tests use a stand-in (`test/worker.js`).
+
+## Deploy
+
+A merge to `main` deploys it (`.github/workflows/app.yml`). `npm run deploy` creates the D1 database and R2 bucket if they don't exist, applies migrations and deploys the Worker.
+
+Don't deploy with `npx wrangler deploy` alone: it skips the migrations and leaves the placeholder database id in `wrangler.jsonc`.
+
+## Sign-in
+
+The app has no login of its own. **Cloudflare Access protects the whole Worker, and without it anyone with the address can read and change everything.** Manage it in the Worker's **Access** tab, and who can sign in under **Zero Trust > Access > Applications**.
+
+A signed-out request from the app gets a 401, and the page reloads to show the sign-in. Bags opened before stay readable offline on that device.
+
+## Later
+
+Sheets of labels, FTS search and tags, listing a bag's contents from a photo, nested locations, multiple users via Cloudflare Access, queued offline edits.

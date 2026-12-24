@@ -1,0 +1,18 @@
+{
+  "name": "bag-inventory-pwa",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Track what is in each bag with photos and QR labels. A PWA on Cloudflare Workers, D1 and R2.",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler d1 migrations apply bag-inventory --local && wrangler dev --local",
+    "deploy": "node scripts/provision.mjs && wrangler d1 migrations apply bag-inventory --remote && wrangler deploy",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "qrcode-generator": "^2.0.4"
+  },
+  "devDependencies": {
+    "wrangler": "^4.176.1"
+  }
+}
