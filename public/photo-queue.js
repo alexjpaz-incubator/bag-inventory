@@ -24,6 +24,7 @@ function draw(job, el) {
   if (el.dataset.key === key) return;
   el.dataset.key = key;
   el.classList.toggle('done', finished(job));
+  el.classList.toggle('is-new', job.status === 'new');
   el.classList.toggle('failed', job.status === 'failed');
   el.querySelector('.busy').hidden = !busy;
   el.querySelector('.text').innerHTML = `<strong>${esc(title)}</strong>${sub ? `<span class="sub">${esc(sub)}</span>` : ''}`;
@@ -50,10 +51,10 @@ function add(job, onOpen) {
   return el;
 }
 
-// Finished toasts only count down while they can be seen.
+// Finished toasts only count down while they can be seen, and not while the camera stays open, where they are only small pictures.
 function tick() {
   const dialog = [...document.querySelectorAll('dialog[open]')].at(-1);
-  if (document.hidden || (dialog && !dialog.contains(tray))) return;
+  if (document.hidden || (dialog && !dialog.contains(tray)) || (dialog && dialog.dataset.mode !== 'default')) return;
   for (const job of [...toasts.keys()]) {
     if (!finished(job)) continue;
     job.shown = (job.shown ?? 0) + 1;
@@ -75,8 +76,9 @@ export function setupPhotoQueue(onOpen, onNew) {
   });
 }
 
-export function queuePhoto(file) {
-  const job = capture.addJob([file], {}, { single: true });
+// Photos of one bag. keep: add them to the bag even if it was already saved.
+export function queuePhotos(files, { keep = false } = {}) {
+  const job = capture.addJob(files, {}, { single: true, keep });
   fly(job.url, toasts.get(job).querySelector('.thumb'));
 }
 
@@ -89,7 +91,7 @@ async function fly(url, thumb) {
   img.alt = '';
   const side = Math.min(innerWidth, innerHeight);
   img.style.cssText = `width:${side}px;height:${side}px;left:${(innerWidth - side) / 2}px;top:${(innerHeight - side) / 2}px`;
-  document.body.append(img);
+  (tray.closest('dialog') ?? document.body).append(img); // an open dialog covers the rest of the page
   thumb.style.visibility = 'hidden';
   try {
     await img.decode();

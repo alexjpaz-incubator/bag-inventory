@@ -7,6 +7,7 @@ Search for an item ("headlamp") to find which bag it is in and where that bag is
 ## What's in it
 
 - **Camera button**: opens a live camera with a target. Hold a bag steady and the app opens its entry by itself, or tap to take the picture. A tap with no match creates a new entry with a name and tags. The same camera reads the QR labels.
+- **Camera modes**, along the bottom of that camera. It opens in Default, as above. In **Rapid** every tap is another bag: each photo is looked up in the background while the camera stays open. **Multi shot** takes several photos of one bag before looking it up, and adds them all to the bag; "Next bag" starts another. Tap a small photo to remove it.
 - **Photos are looked up in the background**: a photo you tap to take shrinks into the lower corner, so you can go on using the app or photograph the next bag. Its toast turns into "Found!" or "New Bag!"; tap it to open the bag. The queue lives in the open page, so closing the app stops it.
 - **Easy to correct**: a match has "Not this bag", and a new entry has "Already have it?".
 - **Drawer**, from the button at the top right: bulk add, bulk edit, and starting an activity.

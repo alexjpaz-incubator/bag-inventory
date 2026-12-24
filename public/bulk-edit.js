@@ -117,7 +117,7 @@ function add(bag) {
 
 async function scanBags(el) {
   const all = await allBags();
-  await openCamera({
+  await openCamera({ collect: {
     chosen: () => bags,
     add,
     byCode: (code) => all.find((b) => b.id === code),
@@ -126,7 +126,7 @@ async function scanBags(el) {
       if (!checked) throw new Error("Couldn't check just now. Try again");
       return match;
     },
-  }).catch(() => toast('Camera not available. Pick from the list instead.'));
+  } }).catch(() => toast('Camera not available. Pick from the list instead.'));
   draw(el);
 }
 

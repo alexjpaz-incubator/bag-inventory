@@ -9,7 +9,7 @@ import { getLists, setupBagLists, setupPages, viewListForm } from './bag-lists.j
 import { allBags, setupArchive, viewArchive } from './archive.js';
 import { duplicateBadge, setupDuplicate } from './duplicates.js';
 import { openCamera } from './camera.js';
-import { queuePhoto, setupPhotoQueue } from './photo-queue.js';
+import { queuePhotos, setupPhotoQueue } from './photo-queue.js';
 import * as capture from './capture.js?v=5'; // see index.html
 
 const app = document.getElementById('app');
@@ -211,17 +211,23 @@ function bagForm(bag = {}) {
 // ---------- one-tap photo: find the matching bag, or create a tagged entry, in the background ----------
 
 // Shown once on the bag page that a photo led to, so a wrong guess is easy to undo.
-// { code, kind: 'match' | 'new', blob, suggestion, similar, checked }
+// { code, kind: 'match' | 'new', blob, suggestion, similar, checked, kept }
+// kept: the job, when its photos were already added to the bag it matched
 let notice = null;
 
 function openPhotoResult(job) {
   const { bag, isNew, blobs, suggestion, similar, checked } = job;
-  notice = { code: bag.id, kind: isNew ? 'new' : 'match', blob: blobs[0], suggestion, similar, checked };
+  notice = { code: bag.id, kind: isNew ? 'new' : 'match', blob: blobs[0], suggestion, similar, checked, kept: !isNew && job.keep ? job : null };
   navigate(`/b/${bag.id}`);
 }
 
 function noticeHtml(bag) {
   if (notice?.code !== bag.id) return '';
+  if (notice.kept) {
+    const n = notice.kept.keys.length;
+    return `<div class="notice" id="notice"><p>This looks like the bag in your photos. ${n === 1 ? 'The photo was' : `The ${n} photos were`} added to it.</p>
+      <div class="row"><button type="button" class="btn" data-notice="split">Not this bag</button></div></div>`;
+  }
   if (notice.kind === 'match') {
     return `<div class="notice" id="notice"><p>This looks like the bag in your photo.</p>
       <div class="row"><button type="button" class="btn" data-notice="add">Add photo</button><button type="button" class="btn" data-notice="split">Not this bag</button></div></div>`;
@@ -234,7 +240,7 @@ function setupNotice(bag) {
   document.getElementById('notice')?.addEventListener('click', async (e) => {
     const btn = e.target.closest('[data-notice]');
     if (!btn) return;
-    const { blob, suggestion, similar } = notice;
+    const { blob, suggestion, similar, kept } = notice;
     btn.disabled = true;
     try {
       if (btn.dataset.notice === 'add') {
@@ -242,6 +248,10 @@ function setupNotice(bag) {
         notice = null;
         toast('Photo added');
         await viewBag(bag.id);
+      } else if (btn.dataset.notice === 'split' && kept) {
+        await capture.splitJob(kept);
+        notice = { code: kept.bag.id, kind: 'new', checked: true, similar: [bag, ...similar] };
+        navigate(`/b/${kept.bag.id}`, true);
       } else if (btn.dataset.notice === 'split') {
         // An automatic match comes without a name, so ask for one now.
         const created = await capture.createBag(suggestion ?? (await capture.identify([blob])).suggestion);
@@ -291,19 +301,19 @@ function setupCamera() {
   document.addEventListener('click', async (e) => {
     if (!e.target.closest('[data-take-photo]')) return;
     let shot;
-    try { shot = await openCamera(); }
+    try { shot = await openCamera({ onPhotos: (photos, mode) => queuePhotos(photos, { keep: mode === 'multi' }) }); }
     catch { camera.click(); return; } // no live camera, or it is blocked: use the phone's camera app
     if (shot?.code) navigate(`/b/${shot.code}`);
     else if (shot?.match) {
       notice = { code: shot.match.id, kind: 'match', blob: shot.photo, similar: [], checked: true };
       toast(`Found ${shot.match.name}`);
       navigate(`/b/${shot.match.id}`);
-    } else if (shot) queuePhoto(shot.photo);
+    } else if (shot) queuePhotos([shot.photo]);
   });
   camera.addEventListener('change', () => {
     const file = camera.files[0];
     camera.value = ''; // so the same file can be picked again
-    if (file) queuePhoto(file);
+    if (file) queuePhotos([file]);
   });
 }
 

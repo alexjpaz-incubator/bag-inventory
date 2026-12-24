@@ -159,7 +159,7 @@ summary { font-weight: 600; padding: 14px 0; cursor: pointer; }
 }
 #photo-queue:empty { display: none; }
 .no-fab #photo-queue { bottom: calc(76px + env(safe-area-inset-bottom)); } /* clear of a button along the bottom */
-#camera #photo-queue { bottom: calc(100px + env(safe-area-inset-bottom)); }
+#camera #photo-queue { bottom: calc(136px + env(safe-area-inset-bottom)); }
 .photo-toast {
   display: flex; align-items: center; flex: none; max-width: 100%; border-radius: 16px;
   background: var(--surface); color: var(--text); border: 1px solid var(--line); box-shadow: 0 4px 14px rgba(0,0,0,.3);
@@ -186,7 +186,7 @@ dialog { border: 0; border-radius: var(--radius); padding: 16px; background: var
 dialog::backdrop { background: rgba(0,0,0,.6); }
 #camera { width: 100vw; height: 100dvh; max-width: none; max-height: none; border-radius: 0; margin: 0; padding: 0; background: #000; color: #fff; overflow: hidden; }
 #camera-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-#camera-tap { position: absolute; inset: 0; border: 0; background: none; display: grid; place-items: center; cursor: pointer; }
+#camera-tap { position: absolute; inset: 0; touch-action: manipulation; border: 0; background: none; display: grid; place-items: center; cursor: pointer; }
 .target {
   --c: #fff; width: min(78vw, 60dvh); aspect-ratio: 1; border-radius: 18px; animation: aim 1.8s ease-in-out infinite;
   background:
@@ -205,7 +205,32 @@ dialog::backdrop { background: rgba(0,0,0,.6); }
 #camera-picked[hidden] { display: none; }
 #camera-picked .shots { flex: 1; min-width: 0; padding: 0; min-height: 56px; }
 #camera-picked:not([hidden]) ~ #camera-close { z-index: 1; }
-#camera:has(#camera-picked:not([hidden])) #camera-status { bottom: calc(92px + env(safe-area-inset-bottom)); }
+#camera-picked .btn { flex: none; }
+#camera-picked .shots button { flex: none; padding: 0; border: 0; background: none; cursor: pointer; }
+
+/* Camera modes, along the bottom. What a mode needs sits right above them. */
+#camera-modes { position: absolute; left: 0; right: 0; bottom: calc(8px + env(safe-area-inset-bottom)); display: flex; justify-content: center; pointer-events: none; }
+#camera-modes[hidden] { display: none; }
+#camera-modes button { pointer-events: auto; min-height: 48px; padding: 0 16px; border: 0; border-radius: 999px; background: rgba(0,0,0,.6); color: #fff; font: inherit; cursor: pointer; }
+#camera-modes button:not(:first-child) { border-top-left-radius: 0; border-bottom-left-radius: 0; }
+#camera-modes button:not(:last-child) { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+#camera-modes button[aria-pressed=true] { background: #fff; color: #111; font-weight: 600; }
+#camera:has(#camera-modes:not([hidden])) #camera-picked { bottom: calc(64px + env(safe-area-inset-bottom)); padding-bottom: 8px; }
+#camera:has(#camera-modes:not([hidden])) #camera-status { bottom: calc(72px + env(safe-area-inset-bottom)); }
+#camera:has(#camera-modes:not([hidden])):has(#camera-picked:not([hidden])) #camera-status { bottom: calc(148px + env(safe-area-inset-bottom)); }
+#camera[data-mode=multi] > #photo-queue { bottom: calc(204px + env(safe-area-inset-bottom)); }
+
+/* While the camera stays open, the queue is only its pictures, in a row: in the bar for rapid, above it for multi shot */
+#camera[data-mode=rapid] #camera-picked .shots, #camera-next[hidden] { display: none; }
+#camera:not([data-mode=default]) #photo-queue { flex-direction: row; align-items: center; overflow: auto hidden; }
+#camera #camera-picked #photo-queue { position: static; display: flex; flex: 1; min-width: 0; min-height: 60px; max-width: none; padding: 0; }
+#camera:not([data-mode=default]) .photo-toast { border-width: 2px; border-radius: 12px; }
+#camera:not([data-mode=default]) .photo-toast .open { padding: 0; }
+#camera:not([data-mode=default]) .photo-toast .close { display: none; }
+#camera:not([data-mode=default]) .photo-toast .text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+#camera:not([data-mode=default]) .photo-toast:is(.done, .failed) .thumb::after { position: absolute; inset: auto 0 0; padding: 1px 0; border-radius: 0 0 10px 10px; background: rgba(0,0,0,.7); color: #fff; font-size: .75rem; text-align: center; content: 'Found'; }
+#camera:not([data-mode=default]) .photo-toast.is-new .thumb::after { content: 'New'; }
+#camera:not([data-mode=default]) .photo-toast.failed .thumb::after { content: 'Retry'; }
 .target.hit { --c: #5ee08a; }
 
 /* Badge colors. h: hue, k: how strong the color is. */

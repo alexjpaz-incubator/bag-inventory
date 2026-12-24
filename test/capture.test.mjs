@@ -45,6 +45,16 @@ test('a match gets the photo from bulk add, but not from the camera button', asy
   assert.deepEqual(calls, ['/api/identify', '/api/bags/OLD111/photos']);
 });
 
+test('multi shot photos are one bag, and all are added to a match', async () => {
+  match = { id: 'OLD111', name: 'Blue tote' };
+  calls = [];
+  const job = capture.addJob([photo(), photo(), photo()], {}, { single: true, keep: true });
+  await settled(job);
+  assert.equal(job.status, 'added');
+  assert.deepEqual(calls, ['/api/identify', ...Array(3).fill('/api/bags/OLD111/photos')]);
+  assert.equal(job.keys.length, 3); // for "Not this bag"
+});
+
 test('camera photos go ahead of waiting bulk ones, and clearing the bulk list keeps them', async () => {
   const order = [];
   capture.onJobsChange(() => { for (const j of capture.jobs) if (j.status === 'added' && !order.includes(j)) order.push(j); });

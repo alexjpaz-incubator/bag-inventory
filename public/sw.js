@@ -1,5 +1,5 @@
 // Service worker: makes the app installable and keeps recently opened bags readable offline.
-const VERSION = 'v18';
+const VERSION = 'v19';
 const SHELL = `shell-${VERSION}`;
 const DATA = 'data-v1';
 const PHOTOS = 'photos-v1';

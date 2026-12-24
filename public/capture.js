@@ -34,7 +34,8 @@ export async function createBag(suggestion, extra = {}) {
 // ---------- photo queue ----------
 // One job per bag (bulk camera) or per photo (upload, or the camera button). Jobs run one at a time, so
 // a photo can match a bag that an earlier photo just created. A job from the camera button is `single`:
-// it goes ahead of bulk ones, and its photo is not added to a bag it matches until the person says so.
+// it goes ahead of bulk ones, and its photo is not added to a bag it matches until the person says so,
+// unless it is also `keep` (multi shot, where the photos were taken to be kept).
 
 export const jobs = [];
 let running = false;
@@ -47,9 +48,9 @@ export const pendingJobs = () => jobs.filter((j) => !j.single && isPending(j)).l
 // Closing the page now would lose a photo.
 export const hasUnsaved = () => jobs.some((j) => isPending(j) || (j.single && j.status === 'failed'));
 
-export function addJob(files, extra, { single = false } = {}) {
+export function addJob(files, extra, { single = false, keep = false } = {}) {
   // Only the first photo is kept for the thumbnail, and the rest are released once saved.
-  const job = { id: nextId++, files, extra, single, url: URL.createObjectURL(files[0]), status: 'waiting', keys: [] };
+  const job = { id: nextId++, files, extra, single, keep, url: URL.createObjectURL(files[0]), status: 'waiting', keys: [] };
   jobs.push(job);
   onChange();
   run();
@@ -109,7 +110,7 @@ async function process(job) {
     if (job.isNew) onChange();
     job.bag = found.match || await createBag(found.suggestion, job.extra);
   }
-  if (job.isNew || !job.single) {
+  if (job.isNew || !job.single || job.keep) {
     while (job.keys.length < job.blobs.length) job.keys.push(await uploadPhoto(job.bag.id, job.blobs[job.keys.length]));
   }
   job.files = null;

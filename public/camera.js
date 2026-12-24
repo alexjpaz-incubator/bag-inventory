@@ -7,6 +7,13 @@ const NEW_SCENE_GAP = 1000; // ms between checks when the view has changed
 const SAME_SCENE_GAP = 3000; // and when it hasn't (the camera may have refocused)
 const STEADY = 6; // mean brightness change (0 to 255) below which the view counts as unchanged
 
+// What a tap does, for the camera button. To add a mode, add it here and say what it does in setMode and shoot.
+const MODES = [
+  { id: 'default', name: 'Default', status: 'Point at a bag and hold steady, or tap' },
+  { id: 'rapid', name: 'Rapid', status: 'Tap once for each bag' },
+  { id: 'multi', name: 'Multi shot', status: 'Tap to take several photos of one bag' },
+];
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function qrDetector() {
@@ -53,7 +60,10 @@ function difference(a, b) {
 //   add(bag)      false if it was already chosen
 //   byCode(code)  the saved bag with that code
 //   find(photo)   a thorough check, after a tap
-export async function openCamera(collect = null) {
+//
+// With onPhotos, the person can choose a mode. The camera opens in the default one, described above. In the
+// others it stays open and calls onPhotos(photos, mode) once for each bag, then resolves to null.
+export async function openCamera({ collect = null, onPhotos = null } = {}) {
   const stream = await navigator.mediaDevices.getUserMedia({
     video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1440 } },
   });
@@ -66,6 +76,7 @@ export async function openCamera(collect = null) {
   const queue = document.getElementById('photo-queue');
   let open = true;
   let result = null;
+  let mode = 'default';
 
   // Automatic checks: these limits start over after a tap, and after each bag that is collected.
   let started, confirms, failures, repeats;
@@ -84,12 +95,15 @@ export async function openCamera(collect = null) {
     events.abort();
     stream.getTracks().forEach((t) => t.stop());
     document.body.append(queue);
+    clearThumbs();
+    if (onPhotos) sendShots(); // closing the camera, however it happens, never loses a photo
     resolve();
   }, { once: true }));
   const { signal } = events;
   document.getElementById('camera-tap').addEventListener('click', async () => {
     if (!video.videoWidth) return;
     if (collect) return tapToFind();
+    if (mode !== 'default') return shoot();
     finish({ photo: await toBlob(grab(video, 1600), 0.88) });
   }, { signal });
   document.getElementById('camera-close').addEventListener('click', () => finish(null), { signal });
@@ -98,17 +112,106 @@ export async function openCamera(collect = null) {
   document.getElementById('camera-done').addEventListener('click', () => finish(null), { signal });
   document.getElementById('camera-tap').setAttribute('aria-label', collect ? 'Check this bag' : 'Take the picture');
 
-  picked.hidden = !collect;
-  if (collect) showPicked();
-  status.textContent = 'Point at a bag and hold steady, or tap';
-  video.srcObject = stream;
+  // Rapid and multi shot
+  let shots = []; // multi shot: photos of the current bag, not handed over yet
+  let bags = 0;
+  let taking = Promise.resolve(); // finishes when the last photo is ready
+  const modes = document.getElementById('camera-modes');
+  const next = document.getElementById('camera-next');
+  modes.hidden = !onPhotos;
+  if (onPhotos) {
+    modes.innerHTML = MODES.map((m) => `<button type="button" data-mode="${m.id}">${m.name}</button>`).join('');
+    modes.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-mode]');
+      if (btn && btn.dataset.mode !== mode) setMode(btn.dataset.mode);
+    }, { signal });
+    next.addEventListener('click', sendShots, { signal });
+    picked.querySelector('.shots').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-shot]');
+      if (!btn) return;
+      shots.splice(Number(btn.dataset.shot), 1);
+      showShots();
+    }, { signal });
+  }
+
   if (!collect) dlg.append(queue); // earlier photos stay in view, and can be tapped, over the camera
+  setMode('default');
+  video.srcObject = stream;
   dlg.showModal();
   await video.play().catch(() => {});
   watch().catch((e) => console.warn('Automatic matching stopped', e));
   await closed;
   video.srcObject = null;
   return result;
+
+  function setMode(id) {
+    if (onPhotos) sendShots();
+    mode = id;
+    dlg.dataset.mode = id;
+    bags = 0;
+    startOver();
+    for (const btn of modes.children) btn.setAttribute('aria-pressed', btn.dataset.mode === id);
+    picked.hidden = !collect && id === 'default';
+    next.hidden = id !== 'multi';
+    // In rapid mode the photos go in the bar along the bottom, so that they don't cover the view.
+    if (id === 'rapid') picked.prepend(queue);
+    else if (onPhotos) dlg.append(queue);
+    clearThumbs();
+    status.textContent = MODES.find((m) => m.id === id).status;
+    if (collect) showPicked();
+    else if (id === 'multi') showShots();
+    else document.getElementById('camera-done').textContent = 'Done';
+  }
+
+  function flash() {
+    navigator.vibrate?.(30);
+    target.classList.add('hit');
+    setTimeout(() => target.classList.remove('hit'), 250);
+  }
+
+  // Takes the picture now; the photo is ready a little later. They are handled in the order of the taps.
+  function shoot() {
+    const canvas = grab(video, 1600);
+    const rapid = mode === 'rapid';
+    flash();
+    if (rapid) status.textContent = `${++bags} taken. Tap for the next bag`;
+    taking = taking.then(async () => {
+      const photo = await toBlob(canvas, 0.88);
+      if (!photo) return;
+      if (rapid) return onPhotos([photo], 'rapid');
+      shots.push(photo);
+      if (open && mode === 'multi') showShots();
+    });
+  }
+
+  // Multi shot: hands over the photos of the current bag.
+  function sendShots() {
+    taking = taking.then(() => {
+      if (!shots.length) return;
+      const photos = shots;
+      shots = [];
+      onPhotos(photos, 'multi');
+      if (!open || mode !== 'multi') return;
+      showShots();
+      status.textContent = 'Now take photos of the next bag';
+    });
+  }
+
+  function clearThumbs() {
+    const el = picked.querySelector('.shots');
+    el.querySelectorAll('img').forEach((i) => URL.revokeObjectURL(i.src));
+    el.innerHTML = '';
+  }
+
+  function showShots() {
+    const el = picked.querySelector('.shots');
+    clearThumbs();
+    el.innerHTML = shots.map((b, i) => `<button type="button" data-shot="${i}" aria-label="Remove photo ${i + 1}"><img src="${URL.createObjectURL(b)}" alt=""></button>`).join('');
+    el.scrollLeft = el.scrollWidth;
+    next.disabled = !shots.length;
+    document.getElementById('camera-done').textContent = 'Done';
+    status.textContent = shots.length ? `${shots.length} photo${shots.length === 1 ? '' : 's'} of this bag` : MODES.find((m) => m.id === 'multi').status;
+  }
 
   function showPicked() {
     const bags = collect.chosen();
@@ -165,6 +268,7 @@ export async function openCamera(collect = null) {
           method: 'POST', body: await toBlob(small, 0.85), headers: { 'Content-Type': 'image/jpeg' },
         });
         if (!open) return;
+        if (mode !== 'default') { checking = false; return; } // changed while this was being checked
         if (res.match && collect) collectBag(res.match);
         else if (res.match) finish({ photo: await toBlob(photo, 0.88), match: res.match });
         if (res.rejected) {
@@ -177,10 +281,11 @@ export async function openCamera(collect = null) {
 
     while (open) {
       await sleep(300);
-      if (!open || !video.videoWidth) continue;
+      if (!open || !video.videoWidth || mode !== 'default') continue;
       if (detector) {
         const codes = await detector.detect(video).catch(() => []);
         const hit = codes.map((c) => c.rawValue.match(/\/b\/([A-Za-z0-9]+)/)).find(Boolean);
+        if (mode !== 'default') continue;
         const code = hit?.[1].toUpperCase();
         if (code && !collect) return finish({ code });
         if (code && code !== lastCode) {
@@ -192,7 +297,7 @@ export async function openCamera(collect = null) {
       }
       if (Date.now() - started > AUTO_MS || confirms >= MAX_CONFIRMS || failures >= 2) {
         if (!checking) status.textContent = collect ? 'Paused. Tap to check a bag' : 'No match found. Tap to add it';
-        if (!detector && !collect) return;
+        if (!detector && !collect && !onPhotos) return;
         continue; // labels are read on the phone, so keep looking for those
       }
       const view = sample(video);
