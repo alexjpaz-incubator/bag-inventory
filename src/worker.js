@@ -42,7 +42,7 @@ async function route(request, env, ctx) {
 
   let m;
   if (path === '/api/bags') {
-    if (method === 'GET') return listBags(env, url.searchParams.get('archived') === '1');
+    if (method === 'GET') return listBags(env, ['archived', 'review'].find((k) => url.searchParams.get(k) === '1'));
     if (method === 'POST') return createBag(request, env);
   }
   if (path === '/api/bulk' && method === 'POST') return bulkEdit(request, env);
@@ -60,6 +60,9 @@ async function route(request, env, ctx) {
   }
   if ((m = path.match(/^\/api\/bags\/([A-Z0-9]+)\/archived$/i)) && method === 'PUT') {
     return setArchived(request, env, m[1].toUpperCase());
+  }
+  if ((m = path.match(/^\/api\/bags\/([A-Z0-9]+)\/review$/i)) && method === 'PUT') {
+    return setReview(request, env, m[1].toUpperCase());
   }
   if ((m = path.match(/^\/api\/bags\/([A-Z0-9]+)\/merge$/i)) && method === 'POST') {
     return mergeBag(request, env, m[1].toUpperCase());
@@ -135,15 +138,21 @@ const SUMMARY = `b.*,
 const IS_EMPTY = "(b.contents = '' AND NOT EXISTS (SELECT 1 FROM items i WHERE i.bag_id = b.id))";
 const summary = (row) => ({ ...row, empty: !row.contents && !row.item_count, tags: JSON.parse(row.tags), reminder: JSON.parse(row.reminder) });
 
-// The bags in use, or the archived ones. archived is how many of those there are.
-async function listBags(env, archived) {
+// A bag in use: not archived, and not held for review. Everything that lists bags or their items uses it.
+const USED = "b.archived_at IS NULL AND b.review = ''";
+
+// The bags in use, the archived ones ('archived') or the ones held for review ('review').
+// archived and review are how many of those there are.
+async function listBags(env, which) {
+  const where = {
+    archived: 'b.archived_at IS NOT NULL ORDER BY b.archived_at DESC',
+    review: "b.review <> '' AND b.archived_at IS NULL ORDER BY b.created_at DESC",
+  }[which] ?? `${USED} ORDER BY b.updated_at DESC`;
   const [bags, count] = await env.DB.batch([
-    env.DB.prepare(archived
-      ? `SELECT ${SUMMARY} FROM bags b WHERE b.archived_at IS NOT NULL ORDER BY b.archived_at DESC`
-      : `SELECT ${SUMMARY} FROM bags b WHERE b.archived_at IS NULL ORDER BY b.updated_at DESC`),
-    env.DB.prepare('SELECT COUNT(*) AS n FROM bags WHERE archived_at IS NOT NULL'),
+    env.DB.prepare(`SELECT ${SUMMARY} FROM bags b WHERE ${where}`),
+    env.DB.prepare("SELECT COUNT(archived_at) AS archived, COALESCE(SUM(review <> '' AND archived_at IS NULL), 0) AS review FROM bags"),
   ]);
-  return json({ bags: bags.results.map(summary), archived: count.results[0].n });
+  return json({ bags: bags.results.map(summary), ...count.results[0] });
 }
 
 async function getBag(env, code) {
@@ -167,14 +176,15 @@ async function getBag(env, code) {
 async function createBag(request, env) {
   const data = await body(request);
   const name = requiredText(data.name, 'name');
+  const review = text(data.review).slice(0, 100);
   for (let attempt = 0; attempt < 5; attempt++) {
     const code = newCode();
     try {
       await env.DB.batch([
-        env.DB.prepare(`INSERT INTO bags (id, name, description, ${GROUPS.join(', ')}) VALUES (?, ?, ?, ?, ?, ?, ?)`)
-          .bind(code, name, text(data.description), ...GROUPS.map((g) => picks(data[g]))),
+        env.DB.prepare(`INSERT INTO bags (id, name, description, review, ${GROUPS.join(', ')}) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+          .bind(code, name, text(data.description), review, ...GROUPS.map((g) => picks(data[g]))),
         ...addTags(env, code, tagList(data.tags)),
-        log(env, [entry(code, 'bag', 'Bag added')]),
+        log(env, [entry(code, 'bag', review ? `Bag added and held for review: ${review}` : 'Bag added')]),
       ]);
       return getBag(env, code).then((r) => withStatus(r, 201));
     } catch (err) {
@@ -285,6 +295,21 @@ async function mergeBag(request, env, code) {
   return getBag(env, into);
 }
 
+// { review }: '' keeps a bag that was held for review; a reason holds one.
+async function setReview(request, env, code) {
+  const review = text((await body(request)).review).slice(0, 100);
+  const bag = await env.DB.prepare('SELECT review FROM bags WHERE id = ?').bind(code).first();
+  if (!bag) throw new HttpError(404, 'No bag with that code');
+  if (review !== bag.review) {
+    await env.DB.batch([
+      env.DB.prepare('UPDATE bags SET review = ? WHERE id = ?').bind(review, code),
+      log(env, [entry(code, 'review', review ? `Held for review: ${review}` : 'Kept after review')]),
+      touch(env, code),
+    ]);
+  }
+  return getBag(env, code);
+}
+
 // { archived }. The bag keeps everything, and its place on lists and checklists, for when it is restored.
 async function setArchived(request, env, code) {
   const archived = !!(await body(request)).archived;
@@ -381,7 +406,7 @@ async function deleteReminder(env, code) {
 
 // ---------- plans: activities, each a checklist of bags ----------
 
-const IN_USE = 'bag_id IN (SELECT id FROM bags WHERE archived_at IS NULL)';
+const IN_USE = `bag_id IN (SELECT b.id FROM bags b WHERE ${USED})`;
 
 // The bags on each checklist: those picked by themselves, and those on its active lists unless left out.
 const ON_PLAN = `(SELECT plan_id, bag_id FROM plan_bags WHERE picked = 1
@@ -393,7 +418,7 @@ const planOf = (row) => ({ ...row, lists: JSON.parse(row.lists) });
 
 async function listPlans(env) {
   const { results } = await env.DB.prepare(`SELECT ${PLAN}, COUNT(b.id) AS total, COALESCE(SUM(CASE WHEN b.id IS NOT NULL THEN x.ready END), 0) AS ready
-    FROM plans p LEFT JOIN ${ON_PLAN} o ON o.plan_id = p.id LEFT JOIN bags b ON b.id = o.bag_id AND b.archived_at IS NULL
+    FROM plans p LEFT JOIN ${ON_PLAN} o ON o.plan_id = p.id LEFT JOIN bags b ON b.id = o.bag_id AND ${USED}
     LEFT JOIN plan_bags x ON x.plan_id = p.id AND x.bag_id = b.id GROUP BY p.id ORDER BY p.id DESC`).all();
   return json({ plans: results.map(planOf) });
 }
@@ -402,7 +427,7 @@ async function getPlan(env, id) {
   const [plans, bags] = await env.DB.batch([
     env.DB.prepare(`SELECT ${PLAN} FROM plans p WHERE p.id = ?`).bind(id),
     env.DB.prepare(`SELECT ${SUMMARY}, x.ready FROM ${ON_PLAN} o JOIN bags b ON b.id = o.bag_id LEFT JOIN plan_bags x ON x.plan_id = o.plan_id AND x.bag_id = o.bag_id
-      WHERE o.plan_id = ? AND b.archived_at IS NULL ORDER BY b.name COLLATE NOCASE, b.id`).bind(id),
+      WHERE o.plan_id = ? AND ${USED} ORDER BY b.name COLLATE NOCASE, b.id`).bind(id),
   ]);
   if (!plans.results.length) throw new HttpError(404, 'No such activity');
   return json({ plan: { ...planOf(plans.results[0]), bags: bags.results.map((b) => ({ ...summary(b), ready: !!b.ready })) } });
@@ -424,7 +449,7 @@ function setPlanBags(env, plan, { codes, lists }) {
     env.DB.prepare(`INSERT INTO plan_bags (plan_id, bag_id, picked) SELECT ${plan}, id, id NOT IN ${listed} FROM bags WHERE id IN (SELECT value FROM json_each(?))
       ON CONFLICT DO UPDATE SET picked = excluded.picked`).bind(ticked),
     env.DB.prepare(`INSERT INTO plan_bags (plan_id, bag_id, picked) SELECT ${plan}, id, -1 FROM bags
-      WHERE id IN ${listed} AND archived_at IS NULL AND id NOT IN (SELECT value FROM json_each(?))`).bind(ticked),
+      WHERE id IN ${listed} AND archived_at IS NULL AND review = '' AND id NOT IN (SELECT value FROM json_each(?))`).bind(ticked),
   ];
 }
 
@@ -710,6 +735,9 @@ async function describe(env, images) {
   return { ...suggestion, tags: tagList(suggestion.tags) };
 }
 
+// Photos a new one can match. A bag held for review is not one yet, so its photos are left out.
+const MATCHABLE = "SELECT key, bag_id, embedding FROM photos WHERE embedding IS NOT NULL AND bag_id IN (SELECT id FROM bags WHERE review = '')";
+
 async function matchesPhoto(env, image, key) {
   const obj = await env.PHOTOS.get(key);
   if (!obj) return false;
@@ -723,7 +751,7 @@ async function scan(request, env, url) {
   const skip = new Set((url.searchParams.get('skip') || '').split(','));
   const [target, { results }] = await Promise.all([
     embedImage(env, image.data, image.type),
-    env.DB.prepare('SELECT key, bag_id, embedding FROM photos WHERE embedding IS NOT NULL').all(),
+    env.DB.prepare(MATCHABLE).all(),
   ]);
   const [best] = rankBags([target], results.filter((r) => !skip.has(r.bag_id)), 1);
   if (!best || best.score < SCAN_MIN_SCORE) return json({ match: null, rejected: null });
@@ -734,7 +762,7 @@ async function scan(request, env, url) {
 
 async function findBag(env, images) {
   const targets = await Promise.all(images.map((i) => embedImage(env, i.data, i.type)));
-  const { results } = await env.DB.prepare('SELECT key, bag_id, embedding FROM photos WHERE embedding IS NOT NULL').all();
+  const { results } = await env.DB.prepare(MATCHABLE).all();
   const ranked = rankBags(targets, results);
   if (!ranked.length) return { match: null, similar: [] };
 
@@ -772,7 +800,7 @@ async function servePhoto(env, key) {
 
 // ---------- search ----------
 
-// Leaves out archived bags, except by their exact code.
+// Leaves out archived bags and ones held for review, except by their exact code.
 async function search(env, q) {
   q = q.trim();
   if (!q) return json({ items: [], bags: [] });
@@ -780,11 +808,11 @@ async function search(env, q) {
   const [items, bags] = await env.DB.batch([
     env.DB.prepare(`
       SELECT i.*, b.name AS bag_name, b.location AS bag_location, b.room AS bag_room FROM items i JOIN bags b ON b.id = i.bag_id
-      WHERE b.archived_at IS NULL AND (i.name LIKE ?1 ESCAPE '\\' OR i.notes LIKE ?1 ESCAPE '\\')
+      WHERE ${USED} AND (i.name LIKE ?1 ESCAPE '\\' OR i.notes LIKE ?1 ESCAPE '\\')
       ORDER BY i.name COLLATE NOCASE LIMIT 100`).bind(like),
     env.DB.prepare(`
       SELECT ${SUMMARY} FROM bags b
-      WHERE b.id = ?2 OR b.archived_at IS NULL AND (b.name LIKE ?1 ESCAPE '\\' OR ${GROUPS.map((g) => `b.${g} LIKE ?1 ESCAPE '\\'`).join(' OR ')}
+      WHERE b.id = ?2 OR ${USED} AND (b.name LIKE ?1 ESCAPE '\\' OR ${GROUPS.map((g) => `b.${g} LIKE ?1 ESCAPE '\\'`).join(' OR ')}
         OR b.description LIKE ?1 ESCAPE '\\' OR b.will_hold LIKE ?1 ESCAPE '\\' OR (?2 = 'EMPTY' AND ${IS_EMPTY})
         OR EXISTS (SELECT 1 FROM bag_tags t WHERE t.bag_id = b.id AND t.tag LIKE ?1 ESCAPE '\\'))
       ORDER BY b.updated_at DESC LIMIT 200`).bind(like, q.toUpperCase()),

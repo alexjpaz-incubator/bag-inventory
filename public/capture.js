@@ -1,5 +1,5 @@
 // Turning photos into inventory entries: match an existing bag, or create a tagged new one.
-import { api, downscale } from './util.js';
+import { api, downscale, isBlurry } from './util.js';
 
 const SMALL = 768; // long edge of the copies sent for matching; the saved photo is larger
 
@@ -17,7 +17,13 @@ export async function uploadPhoto(code, blob) {
   return photo.key;
 }
 
-// extra: { location, room, status, tags: [] } applied on top of the suggestion.
+// Why a new bag made from these photos should wait for a look, or ''. Photos of one bag are fine if any is.
+export async function reviewReason(blobs, suggestion) {
+  if ((await Promise.all(blobs.map(isBlurry))).every(Boolean)) return 'Blurry photo';
+  return suggestion?.unclear ? 'No bag in the photo' : '';
+}
+
+// extra: { location, room, status, tags: [], review } applied on top of the suggestion.
 export async function createBag(suggestion, extra = {}) {
   const { bag } = await api('/api/bags', {
     method: 'POST',
@@ -32,6 +38,7 @@ export async function createBag(suggestion, extra = {}) {
 }
 
 // ---------- photo queue ----------
+// A new bag whose photos are blurry or show no bag is saved held for review (job.bag.review says why).
 // One job per bag (bulk camera) or per photo (upload, or the camera button). Jobs run one at a time, so
 // a photo can match a bag that an earlier photo just created. A job from the camera button is `single`:
 // it goes ahead of bulk ones, and its photo is not added to a bag it matches until the person says so,
@@ -108,7 +115,7 @@ async function process(job) {
     job.suggestion = found.suggestion;
     job.isNew = !found.match;
     if (job.isNew) onChange();
-    job.bag = found.match || await createBag(found.suggestion, job.extra);
+    job.bag = found.match || await createBag(found.suggestion, { ...job.extra, review: await reviewReason(job.blobs, found.suggestion) });
   }
   if (job.isNew || !job.single || job.keep) {
     while (job.keys.length < job.blobs.length) job.keys.push(await uploadPhoto(job.bag.id, job.blobs[job.keys.length]));

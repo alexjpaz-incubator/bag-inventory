@@ -8,6 +8,7 @@ import { bell, homePlans, setupReminder, viewPlan, viewPlanForm } from './plans.
 import { getLists, setupBagLists, setupPages, viewListForm } from './bag-lists.js';
 import { allBags, setupArchive, viewArchive } from './archive.js';
 import { duplicateBadge, setupDuplicate } from './duplicates.js';
+import { reviewBadge, reviewLink, setupReview, viewReview } from './review.js';
 import { openCamera } from './camera.js';
 import { queuePhotos, setupPhotoQueue } from './photo-queue.js';
 import * as capture from './capture.js?v=5'; // see index.html
@@ -31,7 +32,7 @@ function timeAgo(iso) {
 // The latest few lines of a bag's activity log, with a button for the rest. The same line several
 // times in a row, such as after adding five photos, shows once with a count.
 const RECENT = 5;
-const LOG_ICONS = { name: 'pencil', location: 'map-marker', room: 'door', status: 'dots-circle', contents: 'package-variant', tags: 'palette', item: 'package-variant', photo: 'camera', duplicate: 'content-copy', archive: 'archive' };
+const LOG_ICONS = { name: 'pencil', location: 'map-marker', room: 'door', status: 'dots-circle', contents: 'package-variant', tags: 'palette', item: 'package-variant', photo: 'camera', duplicate: 'content-copy', archive: 'archive', review: 'eye' };
 
 function drawActivity(el, activity) {
   const lines = [];
@@ -61,7 +62,7 @@ function bagCard(b) {
     ${cover}
     <div class="body">
       <div class="title">${esc(b.name)}</div>
-      <div class="tags">${badges(b) || '<span class="meta">No location</span>'}${duplicateBadge(b)}${b.archived_at ? `<span class="tag c-gray">${icon('archive')}<span>Archived</span></span>` : ''}${bell(b)}</div>
+      <div class="tags">${badges(b) || '<span class="meta">No location</span>'}${duplicateBadge(b)}${reviewBadge(b)}${b.archived_at ? `<span class="tag c-gray">${icon('archive')}<span>Archived</span></span>` : ''}${bell(b)}</div>
       <div class="meta">${b.item_count ? `${b.item_count} item${b.item_count === 1 ? '' : 's'} · ` : ''}<span class="code">${esc(b.id)}</span></div>
     </div>
   </a>`;
@@ -85,6 +86,7 @@ async function viewHome() {
     <nav id="list-tabs" aria-label="Lists" hidden></nav>
     <div id="pager"><section aria-label="All bags">
       <div id="plans"></div>
+      <div id="review-link"></div>
       <div id="results"></div>
     </section></div>`;
   const input = document.getElementById('q');
@@ -102,8 +104,9 @@ async function viewHome() {
     try {
       await saving;
       if (!term) {
-        const [{ bags, archived }, bagLists] = await Promise.all([api('/api/bags'), getLists().catch(() => []), loadLists()]);
+        const [{ bags, archived, review }, bagLists] = await Promise.all([api('/api/bags'), getLists().catch(() => []), loadLists()]);
         if (my !== seq) return;
+        document.getElementById('review-link').innerHTML = reviewLink(review);
         renderFilters(bags, archived);
         homePlans(document.getElementById('plans'), bags);
         results.innerHTML = bags.length
@@ -113,6 +116,7 @@ async function viewHome() {
         return;
       }
       document.getElementById('plans').innerHTML = '';
+      document.getElementById('review-link').innerHTML = '';
       showLists(null); // a search looks through every bag
       if (!filters.innerHTML) Promise.all([api('/api/bags'), loadLists()]).then(([{ bags, archived }]) => renderFilters(bags, archived)).catch(() => {});
       const [{ items, bags }] = await Promise.all([api('/api/search?q=' + encodeURIComponent(term)), loadLists()]);
@@ -222,7 +226,7 @@ function openPhotoResult(job) {
 }
 
 function noticeHtml(bag) {
-  if (notice?.code !== bag.id) return '';
+  if (notice?.code !== bag.id || bag.review) return ''; // a held bag has its own banner
   if (notice.kept) {
     const n = notice.kept.keys.length;
     return `<div class="notice" id="notice"><p>This looks like the bag in your photos. ${n === 1 ? 'The photo was' : `The ${n} photos were`} added to it.</p>
@@ -330,7 +334,7 @@ function jobRow(j) {
     waiting: 'Waiting…',
     working: '<span class="spinner small"></span> Checking…',
     failed: `Failed: ${esc(j.error)}`,
-    new: j.checked === false ? "New bag. Couldn't check for a match." : 'New bag',
+    new: j.bag?.review ? `Held for review: ${esc(j.bag.review)}` : j.checked === false ? "New bag. Couldn't check for a match." : 'New bag',
     added: `Added to this bag${j.bag ? ` (${esc(j.bag.id)})` : ''}`,
   }[j.status];
   const done = j.status === 'new' || j.status === 'added';
@@ -582,6 +586,7 @@ async function viewBag(code) {
   app.innerHTML = `
     <div id="bag-${esc(bag.id)}"></div>
     <div id="archived"></div>
+    <div id="review"></div>
     ${noticeHtml(bag)}
     <h1 id="bag-name"></h1>
     ${bag.tags.length ? `<div class="tags">${bag.tags.map((t) => `<a class="tag c-${colorOf('tag', t)}" href="/?q=${encodeURIComponent(t)}" data-link>${label('tag', t)}</a>`).join('')}</div>` : ''}
@@ -642,6 +647,7 @@ async function viewBag(code) {
   setupDuplicate(document.getElementById('duplicate'), bag, {
     pick: () => pickBag(bag.id, [], { title: 'Which bag is it a duplicate of?', only: (b) => !b.duplicate_of }), reload, navigate,
   });
+  setupReview(document.getElementById('review'), bag, { reload });
   setupArchive(document.getElementById('archived'), document.getElementById('archive-actions'), bag, { reload, navigate });
   setupBagLists(document.getElementById('bag-lists'), bag);
   drawActivity(document.getElementById(`activity-${bag.id}`), bag.activity ?? []); // a copy saved for offline may not have it
@@ -776,6 +782,7 @@ async function router() {
   if (p === '/edit') return viewBulkEdit(app);
   if (p === '/tags') return viewTags();
   if (p === '/archive') return viewArchive(app, bagCard);
+  if (p === '/review') return viewReview(app, bagCard);
   if (p === '/plans/new') return viewPlanForm(app, null, navigate);
   if ((m = p.match(/^\/plans\/(\d+)\/edit$/))) return viewPlanForm(app, m[1], navigate);
   if ((m = p.match(/^\/plans\/(\d+)$/))) return viewPlan(app, m[1], navigate);

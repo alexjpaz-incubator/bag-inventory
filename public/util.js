@@ -37,6 +37,45 @@ export async function api(path, { method = 'GET', json, body, headers = {} } = {
   return data;
 }
 
+// How sharp a grayscale picture is: the variance of its Laplacian. gray holds width * height values of 0 to 255.
+// At 128px a photo of a bag scores 1,000 and up, and one that is all blur or one flat color under 50.
+export function sharpness(gray, width, height) {
+  let sum = 0;
+  let squares = 0;
+  let n = 0;
+  for (let y = 1; y < height - 1; y++) {
+    for (let x = 1; x < width - 1; x++) {
+      const i = y * width + x;
+      const v = 4 * gray[i] - gray[i - 1] - gray[i + 1] - gray[i - width] - gray[i + width];
+      sum += v;
+      squares += v * v;
+      n++;
+    }
+  }
+  return n ? squares / n - (sum / n) ** 2 : 0;
+}
+
+const BLUR_EDGE = 128; // the photo is looked at this small, so that noise and JPEG blocks don't count as detail
+const BLURRY_BELOW = 80;
+
+// Nothing in the photo is in focus. A photo this browser can't read is not called blurry.
+export async function isBlurry(file) {
+  const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => null);
+  if (!bitmap) return false;
+  const scale = Math.min(1, BLUR_EDGE / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement('canvas');
+  const w = canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+  const h = canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+  if (w < 16 || h < 16) return false;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(bitmap, 0, 0, w, h);
+  const { data } = ctx.getImageData(0, 0, w, h);
+  const gray = new Float32Array(w * h);
+  for (let i = 0; i < gray.length; i++) gray[i] = 0.299 * data[i * 4] + 0.587 * data[i * 4 + 1] + 0.114 * data[i * 4 + 2];
+  return sharpness(gray, w, h) < BLURRY_BELOW;
+}
+
 // Downscale a camera photo in the browser before upload (long edge 1600px, JPEG).
 export async function downscale(file, maxEdge = 1600) {
   const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => null);

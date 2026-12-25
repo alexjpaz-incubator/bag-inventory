@@ -5,7 +5,8 @@ const EMBED_MODEL = '@cf/google/embeddinggemma-2';
 const VISION_MODEL = '@cf/google/gemma-4-26b-a4b-it';
 
 const DESCRIBE_PROMPT = `Describe this bag for a home inventory. All photos show the same bag. Ignore the background.
-Reply with JSON only: {"name": "...", "pattern": "...", "tags": ["..."]}
+Reply with JSON only: {"bag": true or false, "name": "...", "pattern": "...", "tags": ["..."]}
+bag: false when no bag can be made out in any photo: too blurry, too dark, too close, or a photo of something else. Then leave the rest empty.
 name: 2 to 5 words: main colors, then the print, then the bag type, e.g. "Teal paisley tote".
 pattern: one short sentence describing the colors and print.
 tags: 3 to 6 short lowercase tags someone would search for: motifs with their color ("pink flowers", "green leaves"), background color ("black background"), print style ("paisley", "plaid"), and bag type ("tote").`;
@@ -46,9 +47,10 @@ async function askVision(env, content) {
 }
 
 export async function describeBag(env, images) {
-  const { name, pattern, tags } = await askVision(env, [text(DESCRIBE_PROMPT), ...images.map(picture)]);
+  const { bag, name, pattern, tags } = await askVision(env, [text(DESCRIBE_PROMPT), ...images.map(picture)]);
   const clean = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
-  return { name: clean(name, 200), description: clean(pattern, 2000), tags: Array.isArray(tags) ? tags : [] };
+  // unclear: the model saw no bag. It then has no name for it either.
+  return { name: clean(name, 200), description: clean(pattern, 2000), tags: Array.isArray(tags) ? tags : [], unclear: bag === false };
 }
 
 export async function isSameBag(env, a, b) {
