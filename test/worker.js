@@ -1,6 +1,6 @@
 // The real Worker with a stand-in for Workers AI, so tests need no Cloudflare account.
 // Test "images" are text such as "jpeg|red". red, red2 and rose have similar fingerprints,
-// but only red and red2 are the same bag.
+// but only red and red2 are the same bag. The vision model sees no bag in "blur".
 import worker from '../src/worker.js';
 
 const VECTORS = { red: [1, 0, 0], red2: [0.9, 0.1, 0], rose: [0.95, 0.2, 0], blue: [0, 0, 1] };
@@ -13,7 +13,8 @@ const AI = {
     if (model.includes('embedding')) return { data: [{ embedding: VECTORS[tags[0]] ?? [0, 1, 0] }] };
     const reply = parts[0].text === 'Photo 1:'
       ? { reason: 'test', same: tags[0].slice(0, 3) === tags[1].slice(0, 3) }
-      : { name: `${tags[0]} floral tote`, pattern: `A ${tags[0]} print.`, tags: [`${tags[0]} Flowers`, 'tote', 'tote'] };
+      : tags[0] === 'blur' ? { bag: false, name: '', pattern: '', tags: [] }
+      : { bag: true, name: `${tags[0]} floral tote`, pattern: `A ${tags[0]} print.`, tags: [`${tags[0]} Flowers`, 'tote', 'tote'] };
     return { choices: [{ message: { content: `\`\`\`json\n${JSON.stringify(reply)}\n\`\`\`` } }] };
   },
 };

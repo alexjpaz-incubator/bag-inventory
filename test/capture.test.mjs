@@ -8,11 +8,14 @@ globalThis.createImageBitmap = async () => { throw new Error('no images here'); 
 let match = null;
 let uploadFails = false;
 let calls = [];
-globalThis.fetch = async (path) => {
+let suggestion = { name: 'Red tote' };
+let sent = null; // what the last new bag was made from
+globalThis.fetch = async (path, init) => {
   calls.push(path);
+  if (path === '/api/bags') sent = JSON.parse(init.body);
   if (path.endsWith('/photos') && uploadFails) return Response.json({ error: 'Upload failed' }, { status: 500 });
-  if (path.startsWith('/api/identify')) return Response.json({ match, similar: [], checked: true, suggestion: { name: 'Red tote' } });
-  if (path === '/api/bags') return Response.json({ bag: { id: 'NEW111', name: 'Red tote' } });
+  if (path.startsWith('/api/identify')) return Response.json({ match, similar: [], checked: true, suggestion });
+  if (path === '/api/bags') return Response.json({ bag: { id: 'NEW111', name: sent.name, review: sent.review } });
   return Response.json({ photo: { key: 'k' } });
 };
 
@@ -67,4 +70,44 @@ test('camera photos go ahead of waiting bulk ones, and clearing the bulk list ke
   capture.clearFinished();
   assert.ok(capture.jobs.includes(single));
   assert.ok(!capture.jobs.includes(bulk[0]));
+});
+
+test('a photo with no bag in it, or only blur, makes a bag held for review', async () => {
+  match = null;
+  assert.equal((await add(true)).bag.review, '');
+
+  suggestion = { name: '', unclear: true };
+  const job = await add(true);
+  assert.equal(job.status, 'new');
+  assert.deepEqual([sent.name, sent.review], ['Unnamed bag', 'No bag in the photo']);
+  assert.equal(job.bag.review, 'No bag in the photo');
+  suggestion = { name: 'Red tote' };
+
+  // Blur is measured in the browser. Here every photo is a flat gray, or half black and half white.
+  const flat = photo();
+  const flats = new Set([flat]); // the flat photo, and the smaller copies made of it
+  globalThis.createImageBitmap = async (file) => ({ width: 64, height: 64, flat: flats.has(file) });
+  globalThis.document = { createElement: () => {
+    const canvas = {
+      getContext: () => ({
+        drawImage(bitmap) { canvas.flat = bitmap.flat; },
+        getImageData: (x, y, w, h) => ({ data: Uint8ClampedArray.from({ length: w * h * 4 }, (_, n) => (canvas.flat || (n >> 2) % w < w / 2 ? 90 : 255)) }),
+      }),
+      toBlob(done) { const copy = photo(); if (canvas.flat) flats.add(copy); done(copy); },
+    };
+    return canvas;
+  } };
+  const blurry = async (files) => { const j = capture.addJob(files, {}); await settled(j); return j.bag.review; };
+  assert.equal(await blurry([flat]), 'Blurry photo');
+  assert.equal(await blurry([flat, photo()]), ''); // one sharp photo of the bag is enough
+  delete globalThis.document;
+  globalThis.createImageBitmap = async () => { throw new Error('no images here'); };
+});
+
+test('sharpness tells blur from detail', async () => {
+  const { sharpness } = await import('../public/util.js');
+  const picture = (fn) => Float32Array.from({ length: 64 * 64 }, (_, i) => fn(i % 64, Math.floor(i / 64)));
+  assert.equal(sharpness(picture(() => 120), 64, 64), 0);
+  assert.ok(sharpness(picture((x, y) => 60 + x + y), 64, 64) < 1); // a smooth gradient, like the blurred photos
+  assert.ok(sharpness(picture((x, y) => ((x >> 3) + (y >> 3)) % 2 * 200), 64, 64) > 1000); // a checked print
 });

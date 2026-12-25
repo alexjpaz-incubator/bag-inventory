@@ -124,7 +124,7 @@ test('photo matching, name and tag suggestion', async () => {
   // Nothing to match yet, but a name and tags are suggested, and the lookup photo is not stored.
   assert.deepEqual((await identify('red')).data, {
     checked: true, match: null, similar: [],
-    suggestion: { name: 'red floral tote', description: 'A red print.', tags: ['red flowers', 'tote'] },
+    suggestion: { name: 'red floral tote', description: 'A red print.', tags: ['red flowers', 'tote'], unclear: false },
   });
 
   const up = await call(`/api/bags/${red}/photos`, image('red'));
@@ -571,4 +571,51 @@ test('archiving, restoring and deleting', async () => {
   await call(`/api/plans/${plan}`, { method: 'DELETE' });
   await call(`/api/lists/${list}`, { method: 'DELETE' });
   await call(`/api/bags/${b}`, { method: 'DELETE' });
+});
+
+test('bags held for review', async () => {
+  // The vision model says when a photo shows no bag.
+  assert.deepEqual((await identify('blur')).data.suggestion, { name: '', description: '', tags: [], unclear: true });
+
+  const [good, held] = [await newBag('Plaid tote', ['wool']), (await send('/api/bags', 'POST', { name: 'Unnamed bag', tags: ['wool'], review: 'Blurry photo' })).data.bag];
+  assert.equal(held.review, 'Blurry photo');
+  assert.equal(held.activity[0].text, 'Bag added and held for review: Blurry photo');
+  await send(`/api/bags/${held.id}/items`, 'POST', { name: 'Thimble' });
+  await call(`/api/bags/${held.id}/photos`, image('red'));
+  const plan = (await send('/api/plans', 'POST', { name: 'Fair', codes: [good, held.id] })).data.plan.id;
+  const ids = async (path) => (await call(path)).data.bags.map((x) => x.id).filter((x) => [good, held.id].includes(x));
+
+  // It only shows on the review list: not in the gallery, search, checklists or photo matching.
+  assert.deepEqual(await ids('/api/bags'), [good]);
+  assert.deepEqual(await ids('/api/bags?review=1'), [held.id]);
+  assert.equal((await call('/api/bags')).data.review, 1);
+  assert.deepEqual(await ids('/api/search?q=wool'), [good]);
+  assert.equal((await call('/api/search?q=thimble')).data.items.length, 0);
+  assert.deepEqual(await ids(`/api/search?q=${held.id}`), [held.id]);
+  assert.deepEqual((await call(`/api/plans/${plan}`)).data.plan.bags.map((x) => x.id), [good]);
+  assert.equal((await identify('red2')).data.match, null);
+  assert.deepEqual((await call('/api/scan', image('red2'))).data, { match: null, rejected: null });
+
+  // Keeping it puts it with the others.
+  const kept = (await send(`/api/bags/${held.id}/review`, 'PUT', { review: '' })).data.bag;
+  assert.equal(kept.review, '');
+  assert.equal(kept.activity[0].text, 'Kept after review');
+  assert.deepEqual((await ids('/api/bags')).sort(), [good, held.id].sort());
+  assert.equal((await call('/api/bags')).data.review, 0);
+  assert.equal((await identify('red2')).data.match.id, held.id);
+  assert.equal((await send('/api/bags/NOSUCH/review', 'PUT', { review: '' })).res.status, 404);
+
+  await call(`/api/plans/${plan}`, { method: 'DELETE' });
+  for (const id of [good, held.id]) await call(`/api/bags/${id}`, { method: 'DELETE' });
+});
+
+test('migration holds unnamed bags for review', () => {
+  const db = new DatabaseSync(':memory:');
+  const files = readdirSync('migrations').sort();
+  const upTo = files.indexOf('0013_review.sql');
+  for (const f of files.slice(0, upTo)) db.exec(readFileSync(join('migrations', f), 'utf8'));
+  db.exec(`INSERT INTO bags (id, name, contents) VALUES ('AAAAAA', 'Unnamed bag', ''), ('BBBBBB', 'Unnamed bag', ''), ('CCCCCC', 'Unnamed bag', 'Pens'), ('DDDDDD', 'Red tote', '');
+    INSERT INTO items (bag_id, name) VALUES ('BBBBBB', 'Comb')`);
+  db.exec(readFileSync(join('migrations', files[upTo]), 'utf8'));
+  assert.deepEqual(db.prepare("SELECT id FROM bags WHERE review <> ''").all().map((r) => r.id), ['AAAAAA']);
 });

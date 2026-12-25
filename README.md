@@ -9,6 +9,7 @@ Search for an item ("headlamp") to find which bag it is in and where that bag is
 - **Camera button**: opens a live camera with a target. Hold a bag steady and the app opens its entry by itself, or tap to take the picture. A tap with no match creates a new entry with a name and tags. The same camera reads the QR labels.
 - **Camera modes**, along the bottom of that camera. It opens in Default, as above. In **Rapid** every tap is another bag: each photo is looked up in the background while the camera stays open. **Multi shot** takes several photos of one bag before looking it up, and adds them all to the bag; "Next bag" starts another. Tap a small photo to remove it.
 - **Photos are looked up in the background**: a photo you tap to take shrinks into the lower corner, so you can go on using the app or photograph the next bag. Its toast turns into "Found!" or "New Bag!"; tap it to open the bag. The queue lives in the open page, so closing the app stops it.
+- **Blurry photos wait for a look**: a new bag whose photo is all blur, or shows no bag, is held for review instead of joining your bags. The home page says how many are waiting; open one to keep or delete it. Until then it stays out of the gallery, search, lists, checklists and photo matching.
 - **Easy to correct**: a match has "Not this bag", and a new entry has "Already have it?".
 - **Drawer**, from the button at the top right: bulk add, bulk edit, and starting an activity.
 - **Bulk add**: take a few pictures of each bag in turn, or upload a batch. Photos of the same bag are put together.
@@ -44,6 +45,8 @@ Every badge has a color. New names in a group take the least used color, and tag
 - `embeddinggemma-2` turns each saved photo into a fingerprint, stored in `photos.embedding`. A new photo is compared with all of them to shortlist the closest three bags.
 - `gemma-4-26b-a4b-it` looks at the new photo next to each shortlisted bag and says whether it is the same one. It also writes the name, tags and description of a new bag. To use another model, change `askVision`.
 
+A new bag is held for review (`bags.review` says why) in two cases. The browser measures how sharp the photo is (`isBlurry` in `public/util.js`, no AI): a photo with nothing in focus is a "Blurry photo". And the vision model says when it sees no bag at all. A photo that matches a saved bag is never held.
+
 Different prints can have similar fingerprints, so the shortlist never decides alone. Two bags in the same print may still be confused.
 
 Cost, measured in December 2026 (Workers AI includes 10,000 neurons a day): a fingerprint is 0.04 neurons, a side-by-side check 4 to 7, and a name with tags about 5. A photo is at most about 27. The live camera sends at most one frame a second for 45 seconds and stops after 6 side-by-side checks that say no (`public/camera.js`).
@@ -66,6 +69,7 @@ public/                index.html, app.js, styles.css, sw.js, manifest, icons
                        archive.js (archiving, restoring and deleting a bag)
                        bag-picker.js (the page to name something and tick its bags)
                        duplicates.js (marking a bag as a duplicate)
+                       review.js (bags held for review: blurry photos, or no bag in them)
                        camera.js (live camera), capture.js (saving photos, the queue)
                        photo-queue.js (the camera button's photos, shown in the corner)
 migrations/            D1 schema
