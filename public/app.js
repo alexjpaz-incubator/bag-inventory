@@ -8,7 +8,8 @@ import { bell, homePlans, setupReminder, viewPlan, viewPlanForm } from './plans.
 import { getLists, setupBagLists, setupPages, viewListForm } from './bag-lists.js';
 import { allBags, setupArchive, viewArchive } from './archive.js';
 import { duplicateBadge, setupDuplicate } from './duplicates.js';
-import { reviewBadge, reviewLink, setupReview, viewReview } from './review.js';
+import { reviewBadge, reviewLink, reviewSection, setupReview } from './review.js';
+import { turnPhoto, viewAnalysis } from './analysis.js';
 import { openCamera } from './camera.js';
 import { queuePhotos, setupPhotoQueue } from './photo-queue.js';
 import * as capture from './capture.js?v=5'; // see index.html
@@ -591,7 +592,7 @@ async function viewBag(code) {
     <h1 id="bag-name"></h1>
     ${bag.tags.length ? `<div class="tags">${bag.tags.map((t) => `<a class="tag c-${colorOf('tag', t)}" href="/?q=${encodeURIComponent(t)}" data-link>${label('tag', t)}</a>`).join('')}</div>` : ''}
     <div class="photos">
-      ${bag.photos.map((p) => `<figure><a href="/photos/${esc(p.key)}" target="_blank" rel="noopener"><img src="/photos/${esc(p.key)}" alt="Photo of ${esc(bag.name)}" loading="lazy"></a><button class="del" data-del-photo="${esc(p.key)}" aria-label="Delete photo">✕</button></figure>`).join('')}
+      ${bag.photos.map((p) => `<figure><a href="/photos/${esc(p.key)}" target="_blank" rel="noopener"><img src="/photos/${esc(p.key)}" alt="Photo of ${esc(bag.name)}" loading="lazy"></a><button class="del" data-del-photo="${esc(p.key)}" aria-label="Delete photo">✕</button><button class="turn" data-turn-photo="${esc(p.key)}" aria-label="Turn photo a quarter turn">${icon('rotate-right', 18)}</button></figure>`).join('')}
     </div>
     <div class="row" style="margin-top:8px">
       <label class="btn" style="margin:0">${icon('camera', 20)}Add photos<input type="file" id="photo-input" accept="image/*" capture="environment" multiple hidden></label>
@@ -680,6 +681,13 @@ async function viewBag(code) {
   });
 
   document.querySelector('.photos').addEventListener('click', async (e) => {
+    const turn = e.target.closest('[data-turn-photo]');
+    if (turn) {
+      turn.disabled = true;
+      try { await turnPhoto(turn.dataset.turnPhoto, 90); await reload(); }
+      catch (err) { toast(err.message); turn.disabled = false; }
+      return;
+    }
     const btn = e.target.closest('[data-del-photo]');
     if (!btn) return;
     e.preventDefault();
@@ -768,10 +776,11 @@ async function viewLabel(code) {
 // ---------- router ----------
 
 function setFab() {
-  document.body.classList.toggle('no-fab', ['/import', '/edit', '/tags', '/archive'].includes(location.pathname) || /^\/(plans|lists)\//.test(location.pathname));
+  document.body.classList.toggle('no-fab', ['/import', '/edit', '/tags', '/archive', '/analysis'].includes(location.pathname) || /^\/(plans|lists)\//.test(location.pathname));
 }
 
 async function router() {
+  if (location.pathname === '/review') history.replaceState(null, '', '/analysis'); // where held bags used to be listed
   const p = location.pathname;
   if (notice && p !== `/b/${notice.code}`) notice = null;
   setFab();
@@ -782,7 +791,7 @@ async function router() {
   if (p === '/edit') return viewBulkEdit(app);
   if (p === '/tags') return viewTags();
   if (p === '/archive') return viewArchive(app, bagCard);
-  if (p === '/review') return viewReview(app, bagCard);
+  if (p === '/analysis') return viewAnalysis(app, { bagCard, reviewSection });
   if (p === '/plans/new') return viewPlanForm(app, null, navigate);
   if ((m = p.match(/^\/plans\/(\d+)\/edit$/))) return viewPlanForm(app, m[1], navigate);
   if ((m = p.match(/^\/plans\/(\d+)$/))) return viewPlan(app, m[1], navigate);
@@ -813,7 +822,7 @@ function setupDrawer() {
   const drawer = document.getElementById('drawer');
   const link = (l) => `<a href="${l.href}" data-link>${icon(l.icon, 24)}${l.text}</a>`;
   drawer.innerHTML = `<button type="button" class="icon-btn" popovertarget="drawer" popovertargetaction="hide" aria-label="Close menu">${icon('close', 24)}</button>
-    ${[{ href: '/import', icon: 'plus', text: 'Bulk add' }, { href: '/edit', icon: 'pencil', text: 'Bulk edit' }].map(link).join('')}
+    ${[{ href: '/import', icon: 'plus', text: 'Bulk add' }, { href: '/edit', icon: 'pencil', text: 'Bulk edit' }, { href: '/analysis', icon: 'creation', text: 'AI Analysis' }].map(link).join('')}
     <hr>${link({ href: '/plans/new', icon: 'bag-personal', text: 'Start an activity' })}`;
   drawer.addEventListener('click', (e) => { if (e.target.closest('a')) drawer.hidePopover(); });
   window.addEventListener('popstate', () => drawer.hidePopover());

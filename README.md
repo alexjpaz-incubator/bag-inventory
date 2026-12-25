@@ -22,6 +22,8 @@ Search for an item ("headlamp") to find which bag it is in and where that bag is
 - **Archive**: put a bag away without losing anything. It leaves the gallery, search, lists and checklists and waits on the Archive page, where you can restore it. Its label and photos still find it. **Delete** removes a bag, its photos and its log for good.
 - **Reminders** to come back to a bag, with an optional note and date. They show on the home page and on checklists; the app sends no phone notifications.
 - **Duplicates**: mark a bag that was added twice as a duplicate of the other. Nothing else changes until you tap "Combine them"; "Not a duplicate" takes the mark off.
+- **AI Analysis**, in the drawer: one page of suggestions. Tap "Check now" and it looks for bags that were added twice ("Possible duplicates": combine them, or say they are different bags) and photos that are sideways or upside down ("Photos to turn"). Bags held for review are listed there too. It only suggests, and each bag and photo is checked once.
+- **Turn a photo**: the round arrow on a photo on the bag page gives it a quarter turn.
 - **Gallery** of bags with cover photo, location, item count and code, most recently changed first.
 - **Search** across item names and notes, bag names, locations, notes and codes.
 - **Bag page**: photos (taken with the phone camera, downscaled to 1600px JPEG in the browser), items with quantities, edit, move an item to another bag, delete.
@@ -47,6 +49,8 @@ Every badge has a color. New names in a group take the least used color, and tag
 
 A new bag is held for review (`bags.review` says why) in two cases. The browser measures how sharp the photo is (`isBlurry` in `public/util.js`, no AI): a photo with nothing in focus is a "Blurry photo". And the vision model says when it sees no bag at all. A photo that matches a saved bag is never held.
 
+AI Analysis (`src/analysis.js`) reuses both: fingerprints shortlist pairs of saved bags and the side-by-side check decides, and `photoTurn` asks the model which way is up. Its page asks for one small step at a time (`POST /api/analysis/step`: one bag compared with the rest, or three photos), so no request runs long. `findings` holds the suggestions and what was already checked; a pair of bags and a photo are never paid for twice. A turned photo is redrawn in the browser and saved under a new key (`PUT /api/photos/<key>/image`).
+
 Different prints can have similar fingerprints, so the shortlist never decides alone. Two bags in the same print may still be confused.
 
 Cost, measured in December 2026 (Workers AI includes 10,000 neurons a day): a fingerprint is 0.04 neurons, a side-by-side check 4 to 7, and a name with tags about 5. A photo is at most about 27. The live camera sends at most one frame a second for 45 seconds and stops after 6 side-by-side checks that say no (`public/camera.js`).
@@ -62,6 +66,7 @@ Front end is plain HTML/CSS/JS in `public/`, no build step.
 src/worker.js          API, auth, QR code SVG, photo serving
 src/activity.js        activity log: what each change to a bag says
 src/vision.js          pattern matching, names and tags
+src/analysis.js        AI Analysis: possible duplicates, photos to turn
 public/                index.html, app.js, styles.css, sw.js, manifest, icons
                        tags.js (groups, badges, colors), icons.js, bulk-edit.js
                        plans.js (activities, reminders)
@@ -69,6 +74,7 @@ public/                index.html, app.js, styles.css, sw.js, manifest, icons
                        archive.js (archiving, restoring and deleting a bag)
                        bag-picker.js (the page to name something and tick its bags)
                        duplicates.js (marking a bag as a duplicate)
+                       analysis.js (the AI Analysis page, turning a photo)
                        review.js (bags held for review: blurry photos, or no bag in them)
                        camera.js (live camera), capture.js (saving photos, the queue)
                        photo-queue.js (the camera button's photos, shown in the corner)

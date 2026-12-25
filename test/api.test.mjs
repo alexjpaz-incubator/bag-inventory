@@ -619,3 +619,68 @@ test('migration holds unnamed bags for review', () => {
   db.exec(readFileSync(join('migrations', files[upTo]), 'utf8'));
   assert.deepEqual(db.prepare("SELECT id FROM bags WHERE review <> ''").all().map((r) => r.id), ['AAAAAA']);
 });
+
+test('AI analysis: possible duplicates and photos to turn', async () => {
+  const [a, b, c, d] = [await newBag('Red tote'), await newBag('Red tote again'), await newBag('Rose tote'), await newBag('Blue bag')];
+  const photo = async (code, tag) => (await call(`/api/bags/${code}/photos`, image(tag))).data.photo.key;
+  const keys = { a: await photo(a, 'red'), b: await photo(b, 'red2'), c: await photo(c, 'rose'), d: await photo(d, 'sideways') };
+  const mine = (r) => ({
+    duplicates: r.duplicates.filter((f) => [a, b, c, d].includes(f.keep.id)).map((f) => [f.keep.id, f.extra.id, f.keep.cover, f.extra.cover]),
+    rotations: r.rotations.filter((f) => [a, b, c, d].includes(f.bag.id)).map((f) => [f.bag.id, f.photo, f.turn]),
+  });
+
+  // Nothing is looked at until asked. Each step does a little; the page repeats it until nothing is left.
+  let report = (await call('/api/analysis')).data;
+  assert.deepEqual(mine(report), { duplicates: [], rotations: [] });
+  assert.ok(report.left.bags >= 4 && report.left.photos >= 4);
+  for (let i = 0; i < 50 && (report.left.bags || report.left.photos); i++) {
+    const step = await call('/api/analysis/step', { method: 'POST' });
+    assert.equal(step.res.status, 200);
+    report = step.data;
+  }
+  assert.deepEqual(report.left, { bags: 0, photos: 0 });
+
+  // red and red2 are one bag: the first added is kept. rose only looks alike. The sideways photo needs a quarter turn.
+  assert.deepEqual(mine(report), { duplicates: [[a, b, keys.a, keys.b]], rotations: [[d, keys.d, 90]] });
+  const [pair] = report.duplicates.filter((f) => f.keep.id === a);
+  const [turn] = report.rotations.filter((f) => f.bag.id === d);
+
+  // A turned copy takes the photo's place, and is not asked about again.
+  const turned = await call(`/api/photos/${keys.d}/image`, { method: 'PUT', headers: { 'Content-Type': 'image/jpeg' }, body: 'jpeg|sideways' });
+  assert.equal(turned.res.status, 200);
+  assert.notEqual(turned.data.photo.key, keys.d);
+  assert.equal((await fetch(`${BASE}/photos/${keys.d}`)).status, 404);
+  const bag = (await call(`/api/bags/${d}`)).data.bag;
+  assert.deepEqual(bag.photos.map((p) => p.key), [turned.data.photo.key]);
+  assert.equal(bag.activity[0].text, 'Photo turned');
+  assert.equal((await call('/api/photos/nosuch.jpg/image', { method: 'PUT', headers: { 'Content-Type': 'image/jpeg' }, body: 'jpeg|x' })).res.status, 404);
+  report = (await call('/api/analysis')).data;
+  assert.deepEqual([mine(report).rotations, report.left], [[], { bags: 0, photos: 0 }]);
+  assert.ok(turn.id);
+
+  // "Different bags" takes a suggestion away for good; a new bag is only compared with pairs not yet checked.
+  assert.equal((await call(`/api/analysis/${pair.id}`, { method: 'DELETE' })).res.status, 200);
+  const e = await newBag('Red tote, third time');
+  await photo(e, 'red2');
+  assert.equal((await call('/api/analysis')).data.left.bags, 1);
+  report = (await call('/api/analysis/step', { method: 'POST' })).data;
+  assert.deepEqual(report.duplicates.filter((f) => [a, b].includes(f.keep.id)).map((f) => [f.keep.id, f.extra.id]).toSorted(), [[a, e], [b, e]].toSorted());
+
+  // Combining, marking by hand or archiving settles a suggestion.
+  await send(`/api/bags/${e}/merge`, 'POST', { into: a });
+  await send(`/api/bags/${e}/duplicate`, 'PUT', { of: b });
+  assert.deepEqual((await call('/api/analysis')).data.duplicates.filter((f) => [a, b].includes(f.keep.id)), []);
+
+  // A bag held for review is not one of the bags yet, so it is not compared or checked.
+  const held = (await send('/api/bags', 'POST', { name: 'Unnamed bag', review: 'Blurry photo' })).data.bag.id;
+  await photo(held, 'red2');
+  assert.deepEqual((await call('/api/analysis/step', { method: 'POST' })).data.left, { bags: 0, photos: 0 }); // the third tote's photo
+  await call(`/api/bags/${held}`, { method: 'DELETE' });
+
+  // Workers AI down: says so, and the photo is checked another time.
+  await photo(c, 'down');
+  const down = await call('/api/analysis/step', { method: 'POST' });
+  assert.equal(down.res.status, 503);
+  assert.equal((await call('/api/analysis')).data.left.photos, 1);
+  for (const id of [a, b, c, d]) await call(`/api/bags/${id}`, { method: 'DELETE' });
+});

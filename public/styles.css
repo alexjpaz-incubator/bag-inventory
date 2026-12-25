@@ -141,6 +141,8 @@ summary { font-weight: 600; padding: 14px 0; cursor: pointer; }
 .photos figure { margin: 0; position: relative; flex: 0 0 auto; scroll-snap-align: start; }
 .photos img { height: 200px; width: auto; border-radius: 10px; }
 .photos .del { position: absolute; top: 6px; right: 6px; background: rgba(0,0,0,.55); color: #fff; border: 0; border-radius: 999px; width: 30px; height: 30px; cursor: pointer; }
+.photos .turn { position: absolute; top: 6px; left: 6px; background: rgba(0,0,0,.55); color: #fff; border: 0; border-radius: 999px; width: 30px; height: 30px; cursor: pointer; display: grid; place-items: center; padding: 0; }
+.photos .turn:disabled { opacity: .5; }
 
 .add-item { display: grid; grid-template-columns: 1fr 72px auto; gap: 8px; margin-top: 8px; }
 .panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 4px 16px 16px; }
@@ -331,3 +333,16 @@ progress { width: 100%; height: 10px; margin-bottom: 12px; accent-color: var(--a
   body, main { background: #fff; padding: 0; }
   .label { border: 1px dashed #bbb; }
 }
+
+/* AI Analysis */
+.findings .finding { display: block; }
+.finding .row { margin-top: 10px; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.pair-bag { display: flex; flex-direction: column; gap: 4px; min-width: 0; color: inherit; text-decoration: none; overflow-wrap: anywhere; }
+.pair-bag img, .pair-bag .placeholder { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 10px; background: var(--line); }
+.pair-bag .placeholder { display: grid; place-items: center; }
+.pair-bag strong, .pair-bag .sub { display: block; }
+.turn-row { display: flex; gap: 12px; align-items: center; }
+.turn-box { width: 120px; height: 120px; flex: none; display: grid; place-items: center; overflow: hidden; border-radius: 10px; background: var(--line); }
+.turn-box img { max-width: 120px; max-height: 120px; transition: transform .2s; }
+.finding .link-btn { display: inline-flex; align-items: center; gap: 4px; margin-top: 6px; }
