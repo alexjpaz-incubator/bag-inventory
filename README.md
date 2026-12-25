@@ -11,8 +11,10 @@ Search for an item ("headlamp") to find which bag it is in and where that bag is
 - **Photos are looked up in the background**: a photo you tap to take shrinks into the lower corner, so you can go on using the app or photograph the next bag. Its toast turns into "Found!" or "New Bag!"; tap it to open the bag. The queue lives in the open page, so closing the app stops it.
 - **Blurry photos wait for a look**: a new bag whose photo is all blur, or shows no bag, is held for review instead of joining your bags. The home page says how many are waiting; open one to keep or delete it. Until then it stays out of the gallery, search, lists, checklists and photo matching.
 - **Easy to correct**: a match has "Not this bag", and a new entry has "Already have it?".
-- **Drawer**, from the button at the top right: bulk add, bulk edit, and starting an activity.
+- **Drawer**, from the button at the top right: bulk add for bags and for items, bulk edit, and starting an activity.
 - **Bulk add**: take a few pictures of each bag in turn, or upload a batch. Photos of the same bag are put together.
+- **Items with photos**: "Add items" on a bag page photographs what goes inside. Each photo becomes an item, named from what it shows, with extra words to find it by ("flashlight" for a headlamp). Search for either and the item comes up with its photo, its bag and where the bag is.
+- **Bulk add items**: on that page the camera stays open and every tap is another item; or choose a batch of photos; or lay several items out and take one photo that lists them all; or type a list, one item on a line ("2 x Tent stakes"). Names can be corrected right there while the rest are still being read.
 - **Name**: tap it on the bag page to change it.
 - **Location, room, status and contents**: tap to pick any number from lists you edit in the app.
 - **Tags**, such as "pink flowers", that you can search by or pick from under **Filter** on the home page.
@@ -25,7 +27,7 @@ Search for an item ("headlamp") to find which bag it is in and where that bag is
 - **AI Analysis**, in the drawer: one page of suggestions. Tap "Check now" and it looks for bags that were added twice ("Possible duplicates": combine them, or say they are different bags) and photos that are sideways or upside down ("Photos to turn"). Bags held for review are listed there too. It only suggests, and each bag and photo is checked once.
 - **Turn a photo**: the round arrow on a photo on the bag page gives it a quarter turn.
 - **Gallery** of bags with cover photo, location, item count and code, most recently changed first.
-- **Search** across item names and notes, bag names, locations, notes and codes.
+- **Search** across item names, notes and search words, bag names, locations, notes and codes.
 - **Bag page**: photos (taken with the phone camera, downscaled to 1600px JPEG in the browser), items with quantities, edit, move an item to another bag, delete.
 - **Activity log**: every bag page ends with a dated list of what changed on it, recorded by itself: name, location, room, status, contents, tags, items and photos.
 - **QR label** per bag (`/b/<code>/label`), printable, with the 6-character code in text too. Codes skip look-alike characters (no 0/O, 1/I/L).
@@ -45,7 +47,7 @@ Every badge has a color. New names in a group take the least used color, and tag
 `src/vision.js` uses two Workers AI models:
 
 - `embeddinggemma-2` turns each saved photo into a fingerprint, stored in `photos.embedding`. A new photo is compared with all of them to shortlist the closest three bags.
-- `gemma-4-26b-a4b-it` looks at the new photo next to each shortlisted bag and says whether it is the same one. It also writes the name, tags and description of a new bag. To use another model, change `askVision`.
+- `gemma-4-26b-a4b-it` looks at the new photo next to each shortlisted bag and says whether it is the same one. It also writes the name, tags and description of a new bag, and names items from their photos (`describeItems`). To use another model, change `askVision`.
 
 A new bag is held for review (`bags.review` says why) in two cases. The browser measures how sharp the photo is (`isBlurry` in `public/util.js`, no AI): a photo with nothing in focus is a "Blurry photo". And the vision model says when it sees no bag at all. A photo that matches a saved bag is never held.
 
@@ -53,7 +55,7 @@ AI Analysis (`src/analysis.js`) reuses both: fingerprints shortlist pairs of sav
 
 Different prints can have similar fingerprints, so the shortlist never decides alone. Two bags in the same print may still be confused.
 
-Cost, measured in December 2026 (Workers AI includes 10,000 neurons a day): a fingerprint is 0.04 neurons, a side-by-side check 4 to 7, and a name with tags about 5. A photo is at most about 27. The live camera sends at most one frame a second for 45 seconds and stops after 6 side-by-side checks that say no (`public/camera.js`).
+Cost, measured in December 2026 (Workers AI includes 10,000 neurons a day): a fingerprint is 0.04 neurons, a side-by-side check 4 to 7, and a name with tags about 5. A photo is at most about 27. An item photo is one request to the same model and no fingerprint. The live camera sends at most one frame a second for 45 seconds and stops after 6 side-by-side checks that say no (`public/camera.js`).
 
 If Workers AI is down or over the daily allowance, bags and photos still save. Missing fingerprints are filled in after a later lookup.
 
@@ -78,6 +80,7 @@ public/                index.html, app.js, styles.css, sw.js, manifest, icons
                        review.js (bags held for review: blurry photos, or no bag in them)
                        camera.js (live camera), capture.js (saving photos, the queue)
                        photo-queue.js (the camera button's photos, shown in the corner)
+                       item-add.js (items from photos or a typed list, and the queue that names them)
 migrations/            D1 schema
 scripts/provision.mjs  creates the D1 database and R2 bucket if missing
 test/api.test.mjs      end-to-end API test against local wrangler dev
@@ -107,4 +110,4 @@ A signed-out request from the app gets a 401, and the page reloads to show the s
 
 ## Later
 
-Sheets of labels, FTS search and tags, listing a bag's contents from a photo, nested locations, multiple users via Cloudflare Access, queued offline edits.
+Sheets of labels, FTS search and tags, finding an item by a photo of it, nested locations, multiple users via Cloudflare Access, queued offline edits.

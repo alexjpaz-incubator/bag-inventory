@@ -1,9 +1,9 @@
 // Service worker: makes the app installable and keeps recently opened bags readable offline.
-const VERSION = 'v21';
+const VERSION = 'v22';
 const SHELL = `shell-${VERSION}`;
 const DATA = 'data-v1';
 const PHOTOS = 'photos-v1';
-const SHELL_FILES = ['/', '/app.js', '/capture.js', '/photo-queue.js', '/util.js', '/camera.js', '/icons.js', '/tags.js', '/bulk-edit.js', '/plans.js', '/bag-picker.js', '/bag-lists.js', '/archive.js', '/duplicates.js', '/review.js', '/analysis.js', '/styles.css', '/manifest.webmanifest', '/icons/icon.svg', '/icons/icon-192.png'];
+const SHELL_FILES = ['/', '/app.js', '/capture.js', '/photo-queue.js', '/util.js', '/camera.js', '/icons.js', '/tags.js', '/bulk-edit.js', '/plans.js', '/bag-picker.js', '/bag-lists.js', '/archive.js', '/duplicates.js', '/review.js', '/item-add.js', '/analysis.js', '/styles.css', '/manifest.webmanifest', '/icons/icon.svg', '/icons/icon-192.png'];
 const MAX_PHOTOS = 300;
 
 self.addEventListener('install', (event) => {

@@ -14,6 +14,13 @@ tags: 3 to 6 short lowercase tags someone would search for: motifs with their co
 const SAME_BAG_PROMPT = `Do both photos show the same physical bag? It must have the same print (same motifs, same colors) and be the same kind and shape of bag. The angle, lighting, crop and background may differ, and a photo may show only part of the bag. Many bags look alike, so compare the motifs closely.
 Reply with JSON only: {"reason": "<one short sentence>", "same": true or false}`;
 
+const ITEM_PROMPT = `Name the item in this photo for a home inventory, so that someone can search for it later. Ignore the background, the surface it lies on, hands, and any bag or box it sits in.
+Reply with JSON only: {"items": [{"name": "...", "keywords": ["..."]}]}
+name: 1 to 5 words, the most specific common name, with a color, brand or size when that tells it apart, e.g. "Black headlamp", "USB-C charging cable".
+keywords: 2 to 6 short lowercase words someone else might search for instead: other names for it, what it is for, its category ("flashlight", "camping", "light").`;
+const ONE_ITEM = 'List exactly one item: the main one.';
+const MANY_ITEMS = 'List every separate item you can clearly make out, at most 20. Count identical ones once and add "quantity": how many.';
+
 // Fingerprints only shortlist bags: different prints often score 0.75 to 0.87 and the same bag
 // 0.75 and up. isSameBag makes the actual decision.
 const MIN_SCORE = 0.7;
@@ -35,10 +42,10 @@ const text = (t) => ({ type: 'text', text: t });
 const picture = ({ data, type }) => ({ type: 'image_url', image_url: { url: dataUri(data, type) } });
 
 // The one place that talks to the vision model; swap it here to use another one.
-async function askVision(env, content) {
+async function askVision(env, content, maxTokens = 300) {
   const res = await env.AI.run(VISION_MODEL, {
     messages: [{ role: 'user', content }],
-    max_completion_tokens: 300,
+    max_completion_tokens: maxTokens,
     temperature: 0,
     chat_template_kwargs: { enable_thinking: false },
   });
@@ -51,6 +58,16 @@ export async function describeBag(env, images) {
   const clean = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
   // unclear: the model saw no bag. It then has no name for it either.
   return { name: clean(name, 200), description: clean(pattern, 2000), tags: Array.isArray(tags) ? tags : [], unclear: bag === false };
+}
+
+// The item in a photo, or with many every item in it: [{ name, quantity, keywords: [] }].
+export async function describeItems(env, image, many = false) {
+  const { items } = await askVision(env, [text(`${ITEM_PROMPT}\n${many ? MANY_ITEMS : ONE_ITEM}`), picture(image)], many ? 1200 : 300);
+  return (Array.isArray(items) ? items : []).slice(0, many ? 20 : 1).map((i) => ({
+    name: typeof i?.name === 'string' ? i.name.trim().slice(0, 200) : '',
+    quantity: Number.isInteger(i?.quantity) && i.quantity > 0 && i.quantity <= 1000 ? i.quantity : 1,
+    keywords: Array.isArray(i?.keywords) ? i.keywords : [],
+  })).filter((i) => i.name);
 }
 
 export async function isSameBag(env, a, b) {

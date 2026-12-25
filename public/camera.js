@@ -63,7 +63,11 @@ function difference(a, b) {
 //
 // With onPhotos, the person can choose a mode. The camera opens in the default one, described above. In the
 // others it stays open and calls onPhotos(photos, mode) once for each bag, then resolves to null.
-export async function openCamera({ collect = null, onPhotos = null } = {}) {
+//
+// With items as well, it photographs what goes in a bag instead: there are no modes and it looks for no
+// bag. Every tap calls onPhotos([photo], 'rapid'), and the photos taken line up along the bottom.
+// items: { status } is what to say before the first tap.
+export async function openCamera({ collect = null, onPhotos = null, items = null } = {}) {
   const stream = await navigator.mediaDevices.getUserMedia({
     video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1440 } },
   });
@@ -111,6 +115,7 @@ export async function openCamera({ collect = null, onPhotos = null } = {}) {
 
   document.getElementById('camera-done').addEventListener('click', () => finish(null), { signal });
   document.getElementById('camera-tap').setAttribute('aria-label', collect ? 'Check this bag' : 'Take the picture');
+  dlg.setAttribute('aria-label', items ? 'Photograph items' : 'Find or add a bag');
 
   // Rapid and multi shot
   let shots = []; // multi shot: photos of the current bag, not handed over yet
@@ -118,7 +123,7 @@ export async function openCamera({ collect = null, onPhotos = null } = {}) {
   let taking = Promise.resolve(); // finishes when the last photo is ready
   const modes = document.getElementById('camera-modes');
   const next = document.getElementById('camera-next');
-  modes.hidden = !onPhotos;
+  modes.hidden = !onPhotos || !!items;
   if (onPhotos) {
     modes.innerHTML = MODES.map((m) => `<button type="button" data-mode="${m.id}">${m.name}</button>`).join('');
     modes.addEventListener('click', (e) => {
@@ -134,8 +139,8 @@ export async function openCamera({ collect = null, onPhotos = null } = {}) {
     }, { signal });
   }
 
-  if (!collect) dlg.append(queue); // earlier photos stay in view, and can be tapped, over the camera
-  setMode('default');
+  if (!collect && !items) dlg.append(queue); // earlier photos stay in view, and can be tapped, over the camera
+  setMode(items ? 'rapid' : 'default');
   video.srcObject = stream;
   dlg.showModal();
   await video.play().catch(() => {});
@@ -147,17 +152,18 @@ export async function openCamera({ collect = null, onPhotos = null } = {}) {
   function setMode(id) {
     if (onPhotos) sendShots();
     mode = id;
-    dlg.dataset.mode = id;
+    dlg.dataset.mode = items ? 'items' : id; // styles.css lays out the bottom bar by this
     bags = 0;
     startOver();
     for (const btn of modes.children) btn.setAttribute('aria-pressed', btn.dataset.mode === id);
     picked.hidden = !collect && id === 'default';
     next.hidden = id !== 'multi';
     // In rapid mode the photos go in the bar along the bottom, so that they don't cover the view.
-    if (id === 'rapid') picked.prepend(queue);
+    if (items) queue.remove(); // put back when the camera closes
+    else if (id === 'rapid') picked.prepend(queue);
     else if (onPhotos) dlg.append(queue);
     clearThumbs();
-    status.textContent = MODES.find((m) => m.id === id).status;
+    status.textContent = items?.status ?? MODES.find((m) => m.id === id).status;
     if (collect) showPicked();
     else if (id === 'multi') showShots();
     else document.getElementById('camera-done').textContent = 'Done';
@@ -174,10 +180,15 @@ export async function openCamera({ collect = null, onPhotos = null } = {}) {
     const canvas = grab(video, 1600);
     const rapid = mode === 'rapid';
     flash();
-    if (rapid) status.textContent = `${++bags} taken. Tap for the next bag`;
+    if (rapid) status.textContent = `${++bags} taken. Tap for the next ${items ? 'one' : 'bag'}`;
     taking = taking.then(async () => {
       const photo = await toBlob(canvas, 0.88);
       if (!photo) return;
+      if (rapid && items && open) {
+        const el = picked.querySelector('.shots');
+        el.insertAdjacentHTML('beforeend', `<img src="${URL.createObjectURL(photo)}" alt="">`);
+        el.scrollLeft = el.scrollWidth;
+      }
       if (rapid) return onPhotos([photo], 'rapid');
       shots.push(photo);
       if (open && mode === 'multi') showShots();

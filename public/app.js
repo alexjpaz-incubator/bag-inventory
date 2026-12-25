@@ -12,6 +12,7 @@ import { reviewBadge, reviewLink, reviewSection, setupReview } from './review.js
 import { turnPhoto, viewAnalysis } from './analysis.js';
 import { openCamera } from './camera.js';
 import { queuePhotos, setupPhotoQueue } from './photo-queue.js';
+import { itemThumb, setupItemStatus, viewItemAdd } from './item-add.js';
 import * as capture from './capture.js?v=5'; // see index.html
 
 const app = document.getElementById('app');
@@ -80,7 +81,7 @@ async function viewHome() {
   const q = new URLSearchParams(location.search).get('q') || '';
   app.innerHTML = `
     <div class="search-row">
-      <input class="search" type="search" id="q" placeholder="Search, e.g. pink flowers" value="${esc(q)}" autocomplete="off" aria-label="Search">
+      <input class="search" type="search" id="q" placeholder="Search, e.g. headlamp or pink flowers" value="${esc(q)}" autocomplete="off" aria-label="Search">
       <button type="button" class="btn" id="filter-btn" aria-expanded="false" aria-controls="filters" hidden>${icon('filter-variant', 22)}Filter</button>
     </div>
     <div id="filters" hidden></div>
@@ -125,9 +126,10 @@ async function viewHome() {
       results.innerHTML = `
         <h2>Items</h2>
         ${items.length ? `<ul class="list">${items.map((i) => `
-          <li><a class="grow" href="/b/${esc(i.bag_id)}" data-link>
-            <div><strong>${esc(i.name)}</strong>${i.quantity !== 1 ? ` <span class="muted">×${i.quantity}</span>` : ''}</div>
-            <div class="sub">In <strong>${esc(i.bag_name)}</strong> · ${esc(place(i.bag_location, i.bag_room))}</div>
+          <li><a class="grow match" href="/b/${esc(i.bag_id)}" data-link>
+            ${i.photo ?? i.bag_cover ? `<img src="/photos/${esc(i.photo ?? i.bag_cover)}" alt="" loading="lazy">` : `<div class="placeholder">${icon('package-variant', 28)}</div>`}
+            <div class="grow"><div><strong>${esc(i.name)}</strong>${i.quantity !== 1 ? ` <span class="muted">×${i.quantity}</span>` : ''}</div>
+            <div class="sub">In <strong>${esc(i.bag_name)}</strong> · ${esc(place(i.bag_location, i.bag_room))}</div></div>
           </a></li>`).join('')}</ul>` : '<p class="muted">No matching items.</p>'}
         <h2>Bags</h2>
         ${bags.length ? `<div class="gallery">${bags.map(bagCard).join('')}</div>` : '<p class="muted">No matching bags.</p>'}`;
@@ -605,26 +607,29 @@ async function viewBag(code) {
     ${KINDS.map((k) => `<h2>${GROUPS[k].title}</h2><div id="pick-${k}"></div>`).join('')}
     <h2>Lists</h2><div id="bag-lists"></div>
 
-    <details id="details" ${detailsOpen === bag.id ? 'open' : ''}>
-    <summary>Details</summary>
-    ${bag.description ? `<p class="muted">${esc(bag.description)}</p>` : ''}
-    <div class="row"><span class="muted">Code <span class="code">${esc(bag.id)}</span></span><span class="spacer"></span><a class="btn" href="/b/${esc(bag.id)}/label" data-link>Print label</a></div>
-
-    <h2>Items <span class="muted">(${bag.items.length} ${bag.items.length === 1 ? 'kind' : 'kinds'}, ${total} total)</span></h2>
-    <ul class="list" id="items">
+    <div class="row" style="margin-top:24px"><h2 style="margin:0">Items <span class="muted">(${bag.items.length} ${bag.items.length === 1 ? 'kind' : 'kinds'}, ${total} total)</span></h2><span class="spacer"></span>
+      <a class="btn" href="/b/${esc(bag.id)}/items" data-link>${icon('camera', 20)}Add items</a></div>
+    <div id="item-status"></div>
+    <ul class="list" id="items" style="margin-top:8px">
       ${bag.items.length ? bag.items.map((i) => `
         <li data-item="${i.id}">
+          ${itemThumb(i)}
           <span class="qty">${i.quantity}</span>
           <div class="grow"><div>${esc(i.name)}</div>${i.notes ? `<div class="sub">${esc(i.notes)}</div>` : ''}</div>
           <button class="icon-btn" data-edit-item="${i.id}" aria-label="Edit ${esc(i.name)}">✎</button>
           <button class="icon-btn" data-del-item="${i.id}" aria-label="Remove ${esc(i.name)}">✕</button>
-        </li>`).join('') : '<li class="muted">Nothing listed yet.</li>'}
+        </li>`).join('') : '<li class="muted">Nothing listed yet. Tap Add items to photograph what is inside.</li>'}
     </ul>
     <form id="add-item" class="add-item">
       <input name="name" placeholder="Add an item…" required maxlength="200" aria-label="Item name">
       <input name="quantity" type="number" min="0" value="1" inputmode="numeric" aria-label="Quantity">
       <button class="btn btn-primary" type="submit">Add</button>
     </form>
+
+    <details id="details" ${detailsOpen === bag.id ? 'open' : ''}>
+    <summary>Details</summary>
+    ${bag.description ? `<p class="muted">${esc(bag.description)}</p>` : ''}
+    <div class="row"><span class="muted">Code <span class="code">${esc(bag.id)}</span></span><span class="spacer"></span><a class="btn" href="/b/${esc(bag.id)}/label" data-link>Print label</a></div>
 
     <h2>Name and tags</h2>
     <form id="edit-bag" class="panel">
@@ -651,6 +656,7 @@ async function viewBag(code) {
   setupReview(document.getElementById('review'), bag, { reload });
   setupArchive(document.getElementById('archived'), document.getElementById('archive-actions'), bag, { reload, navigate });
   setupBagLists(document.getElementById('bag-lists'), bag);
+  setupItemStatus(document.getElementById('item-status'), code, reload);
   drawActivity(document.getElementById(`activity-${bag.id}`), bag.activity ?? []); // a copy saved for offline may not have it
   document.getElementById('details').addEventListener('toggle', (e) => { detailsOpen = e.target.open ? code : null; });
   for (const kind of KINDS) {
@@ -732,6 +738,10 @@ async function editItemDialog(item, bag) {
       <label for="ei-name">Name</label><input id="ei-name" name="name" required value="${esc(item.name)}">
       <label for="ei-qty">Quantity</label><input id="ei-qty" name="quantity" type="number" min="0" value="${item.quantity}">
       <label for="ei-notes">Notes</label><input id="ei-notes" name="notes" value="${esc(item.notes)}">
+      <label for="ei-keywords">Also find it by, separated by commas</label><input id="ei-keywords" name="keywords" value="${esc(item.keywords)}" placeholder="flashlight, camping" autocapitalize="none">
+      <label for="ei-photo">${item.photo ? 'Change the photo' : 'Photo'}</label>
+      <div class="row">${item.photo ? `<img class="item-photo" src="/photos/${esc(item.photo)}" alt="">` : ''}<input id="ei-photo" type="file" accept="image/*" style="flex:1;min-width:0"></div>
+      ${item.photo ? '<label class="check"><input type="checkbox" id="ei-nophoto"> Remove the photo</label>' : ''}
       <label for="ei-bag">In bag</label>
       <select id="ei-bag" name="bag_id">${bags.map((b) => `<option value="${esc(b.id)}" ${b.id === item.bag_id ? 'selected' : ''}>${esc(b.name)} (${esc(b.id)})</option>`).join('')}</select>
       <div class="row" style="margin-top:16px"><button class="btn btn-primary" value="save">Save</button><button class="btn" value="cancel" formnovalidate>Cancel</button></div>
@@ -742,15 +752,29 @@ async function editItemDialog(item, bag) {
     dlg.addEventListener('close', async () => {
       const data = Object.fromEntries(new FormData(dlg.querySelector('form')));
       const save = dlg.returnValue === 'save';
+      const [file] = dlg.querySelector('#ei-photo').files;
+      const noPhoto = dlg.querySelector('#ei-nophoto')?.checked;
       dlg.remove();
       if (!save) return resolve(false);
       try {
         await api(`/api/items/${item.id}`, { method: 'PUT', json: data });
+        if (file) {
+          const blob = await downscale(file, 1280);
+          await api(`/api/items/${item.id}/photo`, { method: 'PUT', body: blob, headers: { 'Content-Type': blob.type || 'image/jpeg' } });
+        } else if (noPhoto) await api(`/api/items/${item.id}/photo`, { method: 'DELETE' });
         if (data.bag_id !== item.bag_id) toast(`Moved to ${data.bag_id}`);
         resolve(true);
       } catch (err) { toast(err.message); resolve(false); }
     });
   });
+}
+
+// "Add items" in the menu: asks which bag they go in.
+async function viewItemBag() {
+  document.title = 'Add items · Bag Inventory';
+  app.innerHTML = '';
+  const code = await pickBag(null, [], { title: 'Which bag do the items go in?' }).catch((e) => { toast(e.message); return null; });
+  if (location.pathname === '/items') navigate(code ? `/b/${code}/items` : '/', true);
 }
 
 async function viewLabel(code) {
@@ -776,7 +800,7 @@ async function viewLabel(code) {
 // ---------- router ----------
 
 function setFab() {
-  document.body.classList.toggle('no-fab', ['/import', '/edit', '/tags', '/archive', '/analysis'].includes(location.pathname) || /^\/(plans|lists)\//.test(location.pathname));
+  document.body.classList.toggle('no-fab', ['/import', '/edit', '/tags', '/archive', '/items', '/analysis'].includes(location.pathname) || /^\/(plans|lists)\/|^\/b\/\w+\/items/.test(location.pathname));
 }
 
 async function router() {
@@ -797,6 +821,8 @@ async function router() {
   if ((m = p.match(/^\/plans\/(\d+)$/))) return viewPlan(app, m[1], navigate);
   if (p === '/lists/new') return viewListForm(app, null, navigate);
   if ((m = p.match(/^\/lists\/(\d+)\/edit$/))) return viewListForm(app, m[1], navigate);
+  if (p === '/items') return viewItemBag();
+  if ((m = p.match(/^\/b\/([A-Za-z0-9]+)\/items\/?$/))) return viewItemAdd(app, m[1].toUpperCase());
   if ((m = p.match(/^\/b\/([A-Za-z0-9]+)\/label\/?$/))) return viewLabel(m[1].toUpperCase());
   if ((m = p.match(/^\/b\/([A-Za-z0-9]+)\/?$/))) return viewBag(m[1].toUpperCase());
   app.innerHTML = '<div class="panel center"><h2>Page not found</h2><a class="btn" href="/" data-link>Home</a></div>';
@@ -822,7 +848,7 @@ function setupDrawer() {
   const drawer = document.getElementById('drawer');
   const link = (l) => `<a href="${l.href}" data-link>${icon(l.icon, 24)}${l.text}</a>`;
   drawer.innerHTML = `<button type="button" class="icon-btn" popovertarget="drawer" popovertargetaction="hide" aria-label="Close menu">${icon('close', 24)}</button>
-    ${[{ href: '/import', icon: 'plus', text: 'Bulk add' }, { href: '/edit', icon: 'pencil', text: 'Bulk edit' }, { href: '/analysis', icon: 'creation', text: 'AI Analysis' }].map(link).join('')}
+    ${[{ href: '/import', icon: 'plus', text: 'Bulk add bags' }, { href: '/items', icon: 'package-variant', text: 'Bulk add items' }, { href: '/edit', icon: 'pencil', text: 'Bulk edit' }, { href: '/analysis', icon: 'creation', text: 'AI Analysis' }].map(link).join('')}
     <hr>${link({ href: '/plans/new', icon: 'bag-personal', text: 'Start an activity' })}`;
   drawer.addEventListener('click', (e) => { if (e.target.closest('a')) drawer.hidePopover(); });
   window.addEventListener('popstate', () => drawer.hidePopover());

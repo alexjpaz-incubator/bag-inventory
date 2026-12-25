@@ -1,7 +1,7 @@
 import qrcode from 'qrcode-generator';
 import { bagChanges, entry, itemAdded, itemChanges, itemRemoved, log, readLog } from './activity.js';
 import { route as analysis } from './analysis.js';
-import { describeBag, embedImage, encodeEmbedding, isSameBag, rankBags } from './vision.js';
+import { describeBag, describeItems, embedImage, encodeEmbedding, isSameBag, rankBags } from './vision.js';
 
 // Codes avoid look-alike characters (no 0/O, 1/I/L) so they are easy to read off a label.
 const CODE_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
@@ -10,6 +10,7 @@ const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
 const MAX_IDENTIFY_PHOTOS = 3;
 const SCAN_MIN_SCORE = 0.75;
 const MAX_BULK_BAGS = 200;
+const MAX_BULK_ITEMS = 200;
 
 // The tap-to-pick groups. Each is a column in bags, holding "A, B".
 const GROUPS = ['location', 'room', 'contents', 'status'];
@@ -72,6 +73,16 @@ async function route(request, env, ctx) {
   }
   if ((m = path.match(/^\/api\/bags\/([A-Z0-9]+)\/qr\.svg$/i)) && method === 'GET') {
     return qrSvg(url, m[1].toUpperCase());
+  }
+  if ((m = path.match(/^\/api\/bags\/([A-Z0-9]+)\/items\/bulk$/i)) && method === 'POST') {
+    return addItems(request, env, m[1].toUpperCase());
+  }
+  if ((m = path.match(/^\/api\/bags\/([A-Z0-9]+)\/items\/photo$/i)) && method === 'POST') {
+    return addItemsFromPhoto(request, env, m[1].toUpperCase(), url.searchParams.get('many') === '1');
+  }
+  if ((m = path.match(/^\/api\/items\/(\d+)\/photo$/))) {
+    if (method === 'PUT') return setItemPhoto(request, env, Number(m[1]));
+    if (method === 'DELETE') return setItemPhoto(null, env, Number(m[1]));
   }
   if ((m = path.match(/^\/api\/items\/(\d+)$/))) {
     const id = Number(m[1]);
@@ -328,7 +339,9 @@ async function setArchived(request, env, code) {
 }
 
 async function deleteBag(env, code) {
-  const { results } = await env.DB.prepare('SELECT key FROM photos WHERE bag_id = ?').bind(code).all();
+  const { results } = await env.DB.prepare(`SELECT key FROM photos WHERE bag_id = ?1
+    UNION SELECT photo FROM items WHERE bag_id = ?1 AND photo IS NOT NULL
+      AND photo NOT IN (SELECT photo FROM items WHERE bag_id <> ?1 AND photo IS NOT NULL)`).bind(code).all();
   if (results.length) await env.PHOTOS.delete(results.map((r) => r.key));
   await env.DB.batch([
     env.DB.prepare('DELETE FROM items WHERE bag_id = ?').bind(code),
@@ -620,10 +633,11 @@ async function updateItem(request, env, id) {
     name: data.name !== undefined ? requiredText(data.name, 'name') : item.name,
     quantity: data.quantity !== undefined ? quantity(data.quantity) : item.quantity,
     notes: data.notes !== undefined ? text(data.notes) : item.notes,
+    keywords: data.keywords !== undefined ? keywordList(data.keywords) : item.keywords,
   };
   const [res] = await env.DB.batch([
-    env.DB.prepare('UPDATE items SET bag_id = ?, name = ?, quantity = ?, notes = ? WHERE id = ? RETURNING *')
-      .bind(to.id, next.name, next.quantity, next.notes, id),
+    env.DB.prepare('UPDATE items SET bag_id = ?, name = ?, quantity = ?, notes = ?, keywords = ? WHERE id = ? RETURNING *')
+      .bind(to.id, next.name, next.quantity, next.notes, next.keywords, id),
     log(env, itemChanges(item, next, from, to)),
     touch(env, from.id),
     touch(env, to.id),
@@ -632,14 +646,86 @@ async function updateItem(request, env, id) {
 }
 
 async function deleteItem(env, id) {
-  const item = await env.DB.prepare('SELECT bag_id, name, quantity FROM items WHERE id = ?').bind(id).first();
+  const item = await env.DB.prepare('SELECT bag_id, name, quantity, photo FROM items WHERE id = ?').bind(id).first();
   if (!item) throw new HttpError(404, 'No such item');
   await env.DB.batch([
     env.DB.prepare('DELETE FROM items WHERE id = ?').bind(id),
     log(env, [itemRemoved(item)]),
     touch(env, item.bag_id),
   ]);
+  await dropItemPhoto(env, item.photo);
   return json({ ok: true });
+}
+
+// Adds many items at once from typed lines: { lines: ["2 x Headlamp", "Tent stakes x12", "Rope"] }, or one string with a line each.
+async function addItems(request, env, code) {
+  await requireBag(env, code);
+  const { lines } = await body(request);
+  const items = (Array.isArray(lines) ? lines : text(lines).split('\n')).map(text).filter(Boolean).map((line) => {
+    const front = line.match(/^(\d{1,5})\s*[x×]\s+(.+)$/i);
+    const back = line.match(/^(.+?)\s+[x×]\s*(\d{1,5})$/i);
+    if (front) return { name: front[2], quantity: Number(front[1]) };
+    return back ? { name: back[1], quantity: Number(back[2]) } : { name: line, quantity: 1 };
+  });
+  if (!items.length) throw new HttpError(400, 'Type at least one item');
+  if (items.length > MAX_BULK_ITEMS) throw new HttpError(400, `Add at most ${MAX_BULK_ITEMS} items at a time`);
+  return json({ items: await insertItems(env, code, items) }, 201);
+}
+
+// One statement for all of them, because D1 limits how many a request may run.
+async function insertItems(env, code, items, photo = null) {
+  const rows = items.map((i) => ({ bag_id: code, name: requiredText(i.name, 'name'), quantity: quantity(i.quantity), keywords: keywordList(i.keywords) }));
+  const [res] = await env.DB.batch([
+    env.DB.prepare(`INSERT INTO items (bag_id, name, quantity, keywords, photo)
+      SELECT ?1, json_extract(value, '$.name'), json_extract(value, '$.quantity'), json_extract(value, '$.keywords'), ?3 FROM json_each(?2) ORDER BY key RETURNING *`)
+      .bind(code, JSON.stringify(rows), photo),
+    log(env, rows.map(itemAdded)),
+    touch(env, code),
+  ]);
+  return res.results;
+}
+
+// ---------- item photos ----------
+// Kept in the same bucket as bag photos under keys starting with "item-", and served the same way, but
+// never rows in photos: they are not fingerprinted and never match a bag.
+
+async function saveItemPhoto(env, code, { type, data }) {
+  const ext = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' }[type];
+  const key = `item-${code}-${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}.${ext}`;
+  await env.PHOTOS.put(key, data, { httpMetadata: { contentType: type } });
+  return key;
+}
+
+// Removes the file once no item shows it any more.
+async function dropItemPhoto(env, key) {
+  if (!key || await env.DB.prepare('SELECT 1 FROM items WHERE photo = ? LIMIT 1').bind(key).first()) return;
+  await env.PHOTOS.delete(key);
+}
+
+// A photo becomes an item, named from what it shows; with many, every item in the photo. The photo is
+// always kept: when it can't be read, it becomes one item to name by hand, and named says so.
+async function addItemsFromPhoto(request, env, code, many) {
+  await requireBag(env, code);
+  const image = await readImage(request);
+  const [key, found] = await Promise.all([
+    saveItemPhoto(env, code, image),
+    describeItems(env, image, many).catch((err) => { console.error('Naming items failed', err); return []; }),
+  ]);
+  const items = await insertItems(env, code, found.length ? found : [{ name: 'Unnamed item' }], key);
+  return json({ items, named: found.length > 0 }, 201);
+}
+
+// Gives an item a photo, or with no request takes it away. Its name stays as it is.
+async function setItemPhoto(request, env, id) {
+  const item = await env.DB.prepare('SELECT id, bag_id, photo FROM items WHERE id = ?').bind(id).first();
+  if (!item) throw new HttpError(404, 'No such item');
+  const key = request ? await saveItemPhoto(env, item.bag_id, await readImage(request)) : null;
+  const [res] = await env.DB.batch([
+    env.DB.prepare('UPDATE items SET photo = ? WHERE id = ? RETURNING *').bind(key, id),
+    touch(env, item.bag_id),
+  ]);
+  await dropItemPhoto(env, item.photo);
+  return json({ item: res.results[0] });
 }
 
 // ---------- photos ----------
@@ -810,8 +896,10 @@ async function search(env, q) {
   const like = `%${q.replace(/[\\%_]/g, (c) => '\\' + c)}%`;
   const [items, bags] = await env.DB.batch([
     env.DB.prepare(`
-      SELECT i.*, b.name AS bag_name, b.location AS bag_location, b.room AS bag_room FROM items i JOIN bags b ON b.id = i.bag_id
-      WHERE ${USED} AND (i.name LIKE ?1 ESCAPE '\\' OR i.notes LIKE ?1 ESCAPE '\\')
+      SELECT i.*, b.name AS bag_name, b.location AS bag_location, b.room AS bag_room,
+        (SELECT p.key FROM photos p WHERE p.bag_id = b.id ORDER BY p.created_at, p.key LIMIT 1) AS bag_cover
+      FROM items i JOIN bags b ON b.id = i.bag_id
+      WHERE ${USED} AND (i.name LIKE ?1 ESCAPE '\\' OR i.notes LIKE ?1 ESCAPE '\\' OR i.keywords LIKE ?1 ESCAPE '\\')
       ORDER BY i.name COLLATE NOCASE LIMIT 100`).bind(like),
     env.DB.prepare(`
       SELECT ${SUMMARY} FROM bags b
@@ -868,6 +956,9 @@ function tagList(v) {
   const tags = raw.map((t) => text(t).toLowerCase().replace(/[,\s]+/g, ' ').trim().slice(0, 40)).filter(Boolean);
   return [...new Set(tags)].slice(0, 20);
 }
+
+// Search words for an item as "a, b". Accepts an array or a comma-separated string.
+const keywordList = (v) => tagList(v).join(', ');
 
 function requiredText(v, field) {
   const t = text(v);

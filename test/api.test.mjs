@@ -117,6 +117,73 @@ const identify = async (...tags) => {
   return call('/api/identify', { method: 'POST', body });
 };
 
+test('item photos, search by what a photo shows, and bulk add', async () => {
+  const a = await newBag('Hiking duffel');
+  const b = await newBag('Winter bin');
+  const add = (code, tag, many) => call(`/api/bags/${code}/items/photo${many ? '?many=1' : ''}`, image(tag));
+  const found = async (q) => (await call(`/api/search?q=${q}`)).data.items.map((i) => [i.name, i.bag_name]);
+  const served = async (key) => (await fetch(`${BASE}/photos/${key}`)).status;
+
+  // One photo, one item: named from the photo, with words to find it by.
+  const one = await add(a, 'lantern+rope');
+  assert.equal(one.res.status, 201);
+  assert.deepEqual(one.data.items.map((i) => [i.name, i.quantity, i.keywords]), [['Black lantern', 1, 'lantern gear, camping']]);
+  const { photo } = one.data.items[0];
+  assert.match(photo, /^item-/);
+  assert.equal(await served(photo), 200);
+  assert.deepEqual(await found('lantern'), [['Black lantern', 'Hiking duffel']]);
+  assert.deepEqual(await found('gear'), [['Black lantern', 'Hiking duffel']]); // a keyword
+  assert.equal((await call('/api/search?q=lantern')).data.items[0].photo, photo);
+
+  // It is not a photo of the bag: no cover, and nothing to match.
+  const bag = (await call(`/api/bags/${a}`)).data.bag;
+  assert.deepEqual([bag.photos.length, bag.items[0].photo], [0, photo]);
+  assert.equal((await identify('lantern')).data.match, null);
+  assert.equal(bag.activity[0].text, 'Added Black lantern');
+
+  // One photo of several items lists them all; they share the photo until the last one goes.
+  const many = (await add(b, 'stove+rope', true)).data.items;
+  assert.deepEqual(many.map((i) => [i.name, i.quantity]), [['Black stove', 1], ['Black rope', 2]]);
+  assert.equal(many[0].photo, many[1].photo);
+  await call(`/api/items/${many[0].id}`, { method: 'DELETE' });
+  assert.equal(await served(many[1].photo), 200);
+  await send(`/api/items/${many[1].id}`, 'PUT', { bag_id: a }); // the photo moves along with the item
+  await call(`/api/bags/${b}`, { method: 'DELETE' });
+  assert.equal(await served(many[1].photo), 200);
+  assert.deepEqual(await found('rope'), [['Black rope', 'Hiking duffel']]);
+  await call(`/api/items/${many[1].id}`, { method: 'DELETE' });
+  assert.equal(await served(many[1].photo), 404);
+
+  // A photo that can't be read is kept as an item to name by hand.
+  for (const tag of ['down', 'nothing']) {
+    const { data } = await add(a, tag, tag === 'nothing');
+    assert.deepEqual([data.named, data.items.length, data.items[0].name], [false, 1, 'Unnamed item']);
+    assert.equal(await served(data.items[0].photo), 200);
+  }
+  assert.equal((await call(`/api/bags/${a}/items/photo`, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: 'x' })).res.status, 415);
+  assert.equal((await add('ZZZZZZ', 'rope')).res.status, 404);
+
+  // An item added by name can get a photo later, change it and lose it; search words can be edited.
+  const typed = (await send(`/api/bags/${a}/items/bulk`, 'POST', { lines: '2 x Tent stakes\nSleeping pad x3\n\n  Xbox 2  \nMug' })).data.items;
+  assert.deepEqual(typed.map((i) => [i.name, i.quantity]), [['Tent stakes', 2], ['Sleeping pad', 3], ['Xbox 2', 1], ['Mug', 1]]);
+  assert.equal((await send(`/api/bags/${a}/items/bulk`, 'POST', { lines: ' \n ' })).res.status, 400);
+  assert.equal((await send(`/api/bags/${a}/items/bulk`, 'POST', { lines: Array(201).fill('Peg') })).res.status, 400);
+  const mug = typed[3].id;
+  const first = (await call(`/api/items/${mug}/photo`, { ...image('mug'), method: 'PUT' })).data.item;
+  assert.deepEqual([first.name, await served(first.photo)], ['Mug', 200]);
+  const second = (await call(`/api/items/${mug}/photo`, { ...image('mug2'), method: 'PUT' })).data.item;
+  assert.deepEqual([await served(first.photo), await served(second.photo)], [404, 200]);
+  assert.equal((await call(`/api/items/${mug}/photo`, { method: 'DELETE' })).data.item.photo, null);
+  assert.equal(await served(second.photo), 404);
+  assert.equal((await send(`/api/items/${mug}`, 'PUT', { keywords: 'Cup, enamel  ware' })).data.item.keywords, 'cup, enamel ware');
+  assert.deepEqual(await found('enamel'), [['Mug', 'Hiking duffel']]);
+  assert.equal((await send(`/api/items/${mug}`, 'PUT', { name: 'Blue mug' })).data.item.keywords, 'cup, enamel ware');
+
+  // Deleting the bag removes its item photos.
+  await call(`/api/bags/${a}`, { method: 'DELETE' });
+  assert.equal(await served(photo), 404);
+});
+
 test('photo matching, name and tag suggestion', async () => {
   const red = await newBag('Red bag');
   const blue = await newBag('Blue bag');
