@@ -331,3 +331,15 @@ progress { width: 100%; height: 10px; margin-bottom: 12px; accent-color: var(--a
   body, main { background: #fff; padding: 0; }
   .label { border: 1px dashed #bbb; }
 }
+
+/* Items with photos */
+.item-thumb { flex: none; display: block; }
+.item-thumb img, .item-photo { width: 48px; height: 48px; object-fit: cover; border-radius: 8px; background: var(--line); display: block; }
+.list a.match { display: flex; align-items: center; gap: 10px; }
+.item-edit { display: flex; align-items: center; gap: 6px; }
+.item-edit + .item-edit { margin-top: 6px; }
+.item-edit input { flex: 1; min-width: 0; }
+.item-edit .icon-btn { min-width: 44px; min-height: 44px; justify-content: center; align-items: center; }
+label.check { display: flex; align-items: center; gap: 8px; }
+label.check input { width: 22px; height: 22px; flex: none; accent-color: var(--accent); }
+#camera[data-mode=items] #camera-status { bottom: calc(100px + env(safe-area-inset-bottom)); }
