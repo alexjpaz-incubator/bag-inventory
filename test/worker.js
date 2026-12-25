@@ -1,5 +1,6 @@
 // The real Worker with a stand-in for Workers AI, so tests need no Cloudflare account.
 // Test "images" are text such as "jpeg|red". red, red2 and rose have similar fingerprints,
+// but only red and red2 are the same bag. sideways needs a quarter turn.
 // but only red and red2 are the same bag. The vision model sees no bag in "blur".
 import worker from '../src/worker.js';
 
@@ -16,6 +17,7 @@ const AI = {
     const reply = parts[0].text === 'Photo 1:'
       ? { reason: 'test', same: tags[0].slice(0, 3) === tags[1].slice(0, 3) }
       : parts[0].text.includes('"items"') ? items()
+      : parts[0].text.startsWith('Is this photo the right way up') ? { reason: 'test', turn: tags[0] === 'sideways' ? 90 : 0 }
       : tags[0] === 'blur' ? { bag: false, name: '', pattern: '', tags: [] }
       : { bag: true, name: `${tags[0]} floral tote`, pattern: `A ${tags[0]} print.`, tags: [`${tags[0]} Flowers`, 'tote', 'tote'] };
     return { choices: [{ message: { content: `\`\`\`json\n${JSON.stringify(reply)}\n\`\`\`` } }] };

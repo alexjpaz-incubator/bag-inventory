@@ -5,7 +5,7 @@ import { icon } from './icons.js';
 
 // The link on the home page, when anything is waiting.
 export const reviewLink = (n) => (n
-  ? `<a class="notice review-link" href="/review" data-link>${icon('eye', 22)}<span><strong>${n} ${n === 1 ? 'photo needs' : 'photos need'} a look</strong><span class="sub">Too blurry, or no bag in it. Not in your bags yet.</span></span></a>`
+  ? `<a class="notice review-link" href="/analysis" data-link>${icon('eye', 22)}<span><strong>${n} ${n === 1 ? 'photo needs' : 'photos need'} a look</strong><span class="sub">Too blurry, or no bag in it. Not in your bags yet.</span></span></a>`
   : '');
 
 export const reviewBadge = (b) => (b.review ? `<span class="tag c-orange">${icon('eye')}<span>${esc(b.review)}</span></span>` : '');
@@ -36,7 +36,7 @@ It stays out of your bags until you keep it. If it is no use, delete it and take
 
 // ---------- the list of held bags ----------
 
-// Draws the held bags into el; card makes a bag's card. Returns how many there are.
+// Draws the held bags into el, for the AI Analysis page; card makes a bag's card. Returns how many there are.
 export async function reviewSection(el, card) {
   const { bags } = await api('/api/bags?review=1');
   el.innerHTML = `<p class="muted">${bags.length
@@ -44,12 +44,4 @@ export async function reviewSection(el, card) {
     : 'Nothing to look at. A photo that is too blurry, or shows no bag, waits here instead of joining your bags.'}</p>
     <div class="gallery">${bags.map(card).join('')}</div>`;
   return bags.length;
-}
-
-export async function viewReview(app, card) {
-  document.title = 'Needs a look · Bag Inventory';
-  app.innerHTML = '<h1>Needs a look</h1><div id="review-list"><div class="spinner" role="status" aria-label="Loading"></div></div>';
-  const el = document.getElementById('review-list');
-  try { await reviewSection(el, card); }
-  catch (e) { el.innerHTML = `<div class="panel center"><h2>${esc(e.message)}</h2><a class="btn" href="/" data-link>Back to all bags</a></div>`; }
 }

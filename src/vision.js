@@ -75,9 +75,21 @@ export async function isSameBag(env, a, b) {
   return same === true;
 }
 
+const TURN_PROMPT = `Is this photo the right way up, or was the camera held sideways or upside down? Go by things with a clear up and down: text and logos, furniture, walls, doors, people, a strap hanging down, where the floor meets a wall. A bag lying flat and photographed from above has no right way up: answer 0 for it. Answer 0 whenever you are not sure.
+Reply with JSON only: {"reason": "<one short sentence>", "turn": 0, 90, 180 or 270}
+turn: how many degrees clockwise the photo must be turned to be the right way up.`;
+
+// Degrees clockwise to turn a photo so it is the right way up: 0, 90, 180 or 270. An answer that can't be read is 0.
+export async function photoTurn(env, image) {
+  let turn;
+  try { ({ turn } = await askVision(env, [text(TURN_PROMPT), picture(image)])); }
+  catch (err) { if (!(err instanceof SyntaxError)) throw err; }
+  return [90, 180, 270].includes(Number(turn)) ? Number(turn) : 0;
+}
+
 export const encodeEmbedding = (v) => Buffer.from(v.buffer, v.byteOffset, v.byteLength).toString('base64');
 
-function decodeEmbedding(s) {
+export function decodeEmbedding(s) {
   const bytes = Uint8Array.from(Buffer.from(s, 'base64'));
   return new Float32Array(bytes.buffer);
 }

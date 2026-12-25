@@ -1,5 +1,6 @@
 import qrcode from 'qrcode-generator';
 import { bagChanges, entry, itemAdded, itemChanges, itemRemoved, log, readLog } from './activity.js';
+import { route as analysis } from './analysis.js';
 import { describeBag, describeItems, embedImage, encodeEmbedding, isSameBag, rankBags } from './vision.js';
 
 // Codes avoid look-alike characters (no 0/O, 1/I/L) so they are easy to read off a label.
@@ -42,6 +43,8 @@ async function route(request, env, ctx) {
   const method = request.method;
 
   let m;
+  const found = await analysis(request, env, ctx, path, method);
+  if (found) return found;
   if (path === '/api/bags') {
     if (method === 'GET') return listBags(env, ['archived', 'review'].find((k) => url.searchParams.get(k) === '1'));
     if (method === 'POST') return createBag(request, env);
@@ -979,3 +982,6 @@ function json(data, status = 200, headers = {}) {
 function withStatus(response, status) {
   return new Response(response.body, { status, headers: response.headers });
 }
+
+// For src/analysis.js.
+export { HttpError, SUMMARY, USED, fillMissingEmbeddings, json, readImage, summary, tryEmbed };
