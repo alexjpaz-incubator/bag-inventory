@@ -751,3 +751,13 @@ test('AI analysis: possible duplicates and photos to turn', async () => {
   assert.equal((await call('/api/analysis')).data.left.photos, 1);
   for (const id of [a, b, c, d]) await call(`/api/bags/${id}`, { method: 'DELETE' });
 });
+
+test('the newest photo is the cover, and comes first on the bag page', async () => {
+  const code = await newBag('Canvas tote');
+  const first = (await call(`/api/bags/${code}/photos`, image('other'))).data.photo.key;
+  await new Promise((r) => setTimeout(r, 5));
+  const second = (await call(`/api/bags/${code}/photos`, image('other'))).data.photo.key;
+  assert.equal((await call('/api/bags')).data.bags.find((b) => b.id === code).cover, second);
+  assert.deepEqual((await call(`/api/bags/${code}`)).data.bag.photos.map((p) => p.key), [second, first]);
+  await call(`/api/bags/${code}`, { method: 'DELETE' });
+});

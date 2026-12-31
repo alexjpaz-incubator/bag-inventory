@@ -66,7 +66,7 @@ function difference(a, b) {
 //
 // With items as well, it photographs what goes in a bag instead: there are no modes and it looks for no
 // bag. Every tap calls onPhotos([photo], 'rapid'), and the photos taken line up along the bottom.
-// items: { status } is what to say before the first tap.
+// items: { status, label } is what to say before the first tap, and what to call the camera.
 export async function openCamera({ collect = null, onPhotos = null, items = null } = {}) {
   const stream = await navigator.mediaDevices.getUserMedia({
     video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1440 } },
@@ -115,7 +115,7 @@ export async function openCamera({ collect = null, onPhotos = null, items = null
 
   document.getElementById('camera-done').addEventListener('click', () => finish(null), { signal });
   document.getElementById('camera-tap').setAttribute('aria-label', collect ? 'Check this bag' : 'Take the picture');
-  dlg.setAttribute('aria-label', items ? 'Photograph items' : 'Find or add a bag');
+  dlg.setAttribute('aria-label', items ? items.label ?? 'Photograph items' : 'Find or add a bag');
 
   // Rapid and multi shot
   let shots = []; // multi shot: photos of the current bag, not handed over yet
