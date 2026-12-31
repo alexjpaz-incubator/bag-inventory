@@ -142,10 +142,10 @@ async function route(request, env, ctx) {
 
 // ---------- bags ----------
 
-// What a bag card shows.
+// What a bag card shows. The cover is the newest photo: how the bag looks now.
 const SUMMARY = `b.*,
   (SELECT COUNT(*) FROM items i WHERE i.bag_id = b.id) AS item_count,
-  (SELECT p.key FROM photos p WHERE p.bag_id = b.id ORDER BY p.created_at, p.key LIMIT 1) AS cover,
+  (SELECT p.key FROM photos p WHERE p.bag_id = b.id ORDER BY p.created_at DESC, p.key DESC LIMIT 1) AS cover,
   (SELECT json_group_array(t.tag) FROM bag_tags t WHERE t.bag_id = b.id) AS tags,
   (SELECT json_object('note', r.note, 'date', r.date) FROM reminders r WHERE r.bag_id = b.id) AS reminder`;
 // A bag with no items and no contents is empty. Nothing sets that by hand; the bags.empty column (migration 0009) is no longer used.
@@ -174,7 +174,7 @@ async function getBag(env, code) {
   if (!bag) throw new HttpError(404, 'No bag with that code');
   const [items, photos, tags, reminders, activity, originals, duplicates] = await env.DB.batch([
     env.DB.prepare('SELECT * FROM items WHERE bag_id = ? ORDER BY name COLLATE NOCASE').bind(code),
-    env.DB.prepare('SELECT key, bag_id, created_at FROM photos WHERE bag_id = ? ORDER BY created_at, key').bind(code),
+    env.DB.prepare('SELECT key, bag_id, created_at FROM photos WHERE bag_id = ? ORDER BY created_at DESC, key DESC').bind(code),
     env.DB.prepare('SELECT tag FROM bag_tags WHERE bag_id = ? ORDER BY tag').bind(code),
     env.DB.prepare('SELECT note, date FROM reminders WHERE bag_id = ?').bind(code),
     readLog(env, code),
@@ -897,7 +897,7 @@ async function search(env, q) {
   const [items, bags] = await env.DB.batch([
     env.DB.prepare(`
       SELECT i.*, b.name AS bag_name, b.location AS bag_location, b.room AS bag_room,
-        (SELECT p.key FROM photos p WHERE p.bag_id = b.id ORDER BY p.created_at, p.key LIMIT 1) AS bag_cover
+        (SELECT p.key FROM photos p WHERE p.bag_id = b.id ORDER BY p.created_at DESC, p.key DESC LIMIT 1) AS bag_cover
       FROM items i JOIN bags b ON b.id = i.bag_id
       WHERE ${USED} AND (i.name LIKE ?1 ESCAPE '\\' OR i.notes LIKE ?1 ESCAPE '\\' OR i.keywords LIKE ?1 ESCAPE '\\')
       ORDER BY i.name COLLATE NOCASE LIMIT 100`).bind(like),

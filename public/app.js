@@ -10,6 +10,7 @@ import { allBags, setupArchive, viewArchive } from './archive.js';
 import { duplicateBadge, setupDuplicate } from './duplicates.js';
 import { reviewBadge, reviewLink, reviewSection, setupReview } from './review.js';
 import { turnPhoto, viewAnalysis } from './analysis.js';
+import { bagMenu, editItems, photoAndLocation } from './bag-actions.js';
 import { openCamera } from './camera.js';
 import { queuePhotos, setupPhotoQueue } from './photo-queue.js';
 import { itemThumb, setupItemStatus, viewItemAdd } from './item-add.js';
@@ -307,6 +308,8 @@ function setupCamera() {
   const camera = document.getElementById('camera-input');
   document.addEventListener('click', async (e) => {
     if (!e.target.closest('[data-take-photo]')) return;
+    // On a bag's page the button is about that bag; its menu can still ask for the camera that finds bags.
+    if (bagActions && /^\/b\/\w+\/?$/.test(location.pathname) && (await bagActions()) !== 'find') return;
     let shot;
     try { shot = await openCamera({ onPhotos: (photos, mode) => queuePhotos(photos, { keep: mode === 'multi' }) }); }
     catch { camera.click(); return; } // no live camera, or it is blocked: use the phone's camera app
@@ -531,7 +534,7 @@ function setupName(bag) {
       const old = bag.name;
       if (name && name !== old) {
         bag.name = name;
-        document.getElementById('f-name').value = name; // the form under Details saves the name too
+        document.getElementById('f-name').value = name; // the form in the Details card saves the name too
         saveBag(bag.id, { name }, { onError: () => {
           if (bag.name !== name) return; // changed again since
           bag.name = old;
@@ -552,12 +555,13 @@ function setupFill(bag) {
     el.innerHTML = `${bag.will_hold ? `<div class="notice" style="margin-top:12px"><p class="reminder">${icon('tray-arrow-down', 20)}<span><strong>Will hold</strong><br>${esc(bag.will_hold)}</span></p>
         <div class="row"><button type="button" class="btn" data-act="plan">Change</button></div></div>` : ''}
       <div class="row" style="margin-top:8px">
-        ${bag.empty ? `<span class="tag c-gray">${icon('tray')}<span>Empty</span></span>` : ''}
         ${bag.will_hold ? '' : `<button type="button" class="btn" data-act="plan">${icon('tray-arrow-down', 20)}Plan what goes in</button>`}</div>`;
   };
   const show = (saved) => {
     Object.assign(bag, { empty: saved.empty, will_hold: saved.will_hold, contents: saved.contents });
     if (el.isConnected) draw();
+    const empty = document.getElementById('bag-empty');
+    if (empty) empty.hidden = !saved.empty;
   };
   const editPlan = async () => {
     const plan = await ask(`<form method="dialog" class="edit-reminder"><h2>What will ${esc(bag.name)} hold?</h2>
@@ -574,7 +578,8 @@ function setupFill(bag) {
   return show;
 }
 
-let detailsOpen = null; // code of the bag whose details are open, so a refresh keeps them open
+// What the camera button does on the bag page that is showing: set by viewBag.
+let bagActions = null;
 
 async function viewBag(code) {
   let bag;
@@ -592,60 +597,69 @@ async function viewBag(code) {
     <div id="review"></div>
     ${noticeHtml(bag)}
     <h1 id="bag-name"></h1>
-    ${bag.tags.length ? `<div class="tags">${bag.tags.map((t) => `<a class="tag c-${colorOf('tag', t)}" href="/?q=${encodeURIComponent(t)}" data-link>${label('tag', t)}</a>`).join('')}</div>` : ''}
+    <div class="tags" id="bag-tags">${bag.tags.map((t) => `<a class="tag c-${colorOf('tag', t)}" href="/?q=${encodeURIComponent(t)}" data-link>${label('tag', t)}</a>`).join('')}<span class="tag c-gray" id="bag-empty" ${bag.empty ? '' : 'hidden'}>${icon('tray')}<span>Empty</span></span></div>
     <div class="photos">
       ${bag.photos.map((p) => `<figure><a href="/photos/${esc(p.key)}" target="_blank" rel="noopener"><img src="/photos/${esc(p.key)}" alt="Photo of ${esc(bag.name)}" loading="lazy"></a><button class="del" data-del-photo="${esc(p.key)}" aria-label="Delete photo">✕</button><button class="turn" data-turn-photo="${esc(p.key)}" aria-label="Turn photo a quarter turn">${icon('rotate-right', 18)}</button></figure>`).join('')}
+      <label class="add-photo" aria-label="Add photos">${icon('plus', 28)}<span id="upload-status">Add photos</span><input type="file" id="photo-input" accept="image/*" multiple hidden></label>
     </div>
-    <div class="row" style="margin-top:8px">
-      <label class="btn" style="margin:0">${icon('camera', 20)}Add photos<input type="file" id="photo-input" accept="image/*" capture="environment" multiple hidden></label>
-      <span id="upload-status" class="muted"></span>
-    </div>
-    <div id="fill"></div>
-    <div id="reminder"></div>
-    <div id="duplicate"></div>
+    <div id="state"></div>
 
-    ${KINDS.map((k) => `<h2>${GROUPS[k].title}</h2><div id="pick-${k}"></div>`).join('')}
-    <h2>Lists</h2><div id="bag-lists"></div>
+    <section class="panel bag-card">
+      ${['location', 'room'].map((k) => `<h2>${GROUPS[k].title}</h2><div id="pick-${k}"></div>`).join('')}
+    </section>
 
-    <div class="row" style="margin-top:24px"><h2 style="margin:0">Items <span class="muted">(${bag.items.length} ${bag.items.length === 1 ? 'kind' : 'kinds'}, ${total} total)</span></h2><span class="spacer"></span>
-      <a class="btn" href="/b/${esc(bag.id)}/items" data-link>${icon('camera', 20)}Add items</a></div>
-    <div id="item-status"></div>
-    <ul class="list" id="items" style="margin-top:8px">
-      ${bag.items.length ? bag.items.map((i) => `
-        <li data-item="${i.id}">
-          ${itemThumb(i)}
-          <span class="qty">${i.quantity}</span>
-          <div class="grow"><div>${esc(i.name)}</div>${i.notes ? `<div class="sub">${esc(i.notes)}</div>` : ''}</div>
-          <button class="icon-btn" data-edit-item="${i.id}" aria-label="Edit ${esc(i.name)}">✎</button>
-          <button class="icon-btn" data-del-item="${i.id}" aria-label="Remove ${esc(i.name)}">✕</button>
-        </li>`).join('') : '<li class="muted">Nothing listed yet. Tap Add items to photograph what is inside.</li>'}
-    </ul>
-    <form id="add-item" class="add-item">
-      <input name="name" placeholder="Add an item…" required maxlength="200" aria-label="Item name">
-      <input name="quantity" type="number" min="0" value="1" inputmode="numeric" aria-label="Quantity">
-      <button class="btn btn-primary" type="submit">Add</button>
-    </form>
+    <section class="panel bag-card">
+      <div class="row card-head"><h2>Items <span class="muted">(${bag.items.length} ${bag.items.length === 1 ? 'kind' : 'kinds'}, ${total} total)</span></h2><span class="spacer"></span>
+        <a class="btn" href="/b/${esc(bag.id)}/items" data-link>${icon('camera', 20)}Add items</a></div>
+      <div id="item-status"></div>
+      <ul class="list" id="items">
+        ${bag.items.length ? bag.items.map((i) => `
+          <li data-item="${i.id}">
+            ${itemThumb(i)}
+            <span class="qty">${i.quantity}</span>
+            <div class="grow"><div>${esc(i.name)}</div>${i.notes ? `<div class="sub">${esc(i.notes)}</div>` : ''}</div>
+            <button class="icon-btn" data-edit-item="${i.id}" aria-label="Edit ${esc(i.name)}">✎</button>
+            <button class="icon-btn" data-del-item="${i.id}" aria-label="Remove ${esc(i.name)}">✕</button>
+          </li>`).join('') : '<li class="muted">Nothing listed yet. Tap the camera button to add what is inside.</li>'}
+      </ul>
+      ${KINDS.filter((k) => !['location', 'room'].includes(k)).map((k) => `<h2>${GROUPS[k].title}</h2><div id="pick-${k}"></div>`).join('')}
+      <h2>Lists</h2><div id="bag-lists"></div>
+    </section>
 
-    <details id="details" ${detailsOpen === bag.id ? 'open' : ''}>
-    <summary>Details</summary>
-    ${bag.description ? `<p class="muted">${esc(bag.description)}</p>` : ''}
-    <div class="row"><span class="muted">Code <span class="code">${esc(bag.id)}</span></span><span class="spacer"></span><a class="btn" href="/b/${esc(bag.id)}/label" data-link>Print label</a></div>
-
-    <h2>Name and tags</h2>
-    <form id="edit-bag" class="panel">
-      ${bagForm(bag)}
-      <div class="row" style="margin-top:16px">
-        <button class="btn btn-primary" type="submit">Save</button>
+    <section class="panel bag-card">
+      <div class="row card-head"><h2>Details</h2><span class="spacer"></span><span class="muted">Code <span class="code">${esc(bag.id)}</span></span></div>
+      ${bag.description ? `<p class="muted">${esc(bag.description)}</p>` : ''}
+      <form id="edit-bag">
+        ${bagForm(bag)}
+        <div class="row" style="margin-top:12px"><button class="btn btn-primary" type="submit">Save</button><span class="spacer"></span><span class="muted" style="font-size:.85rem">Updated ${timeAgo(bag.updated_at)}</span></div>
+      </form>
+      <h2>More</h2>
+      <div class="more-actions">
+        <a class="btn" href="/b/${esc(bag.id)}/label" data-link>${icon('qrcode-scan', 20)}Print label</a>
+        <div id="more"></div>
+        <div id="archive-actions"></div>
       </div>
-      <p class="muted" style="font-size:.85rem">Updated ${timeAgo(bag.updated_at)}</p>
-    </form>
-    </details>
+    </section>
 
-    <h2>Activity</h2>
-    <div id="activity-${esc(bag.id)}"></div>
-    <div id="archive-actions"></div>`;
+    <section class="panel bag-card">
+      <h2>Activity</h2>
+      <div id="activity-${esc(bag.id)}"></div>
+    </section>`;
+
+  // Plans, reminders and duplicate marks: one that is set shows under the photos, the rest wait as buttons under More.
+  const slot = (id, set) => document.getElementById(set ? 'state' : 'more').appendChild(Object.assign(document.createElement('div'), { id }));
+  slot('fill', bag.will_hold);
+  slot('reminder', bag.reminder);
+  slot('duplicate', bag.original || bag.duplicates?.length);
 
   const reload = () => viewBag(code);
+  bagActions = async () => {
+    const act = await bagMenu(bag);
+    if (act === 'find') return 'find';
+    const changed = act === 'photo' ? await photoAndLocation(bag) : act === 'items' ? await editItems(bag) : false;
+    if (changed === 'camera') navigate(`/b/${code}/items`);
+    else if (changed && document.getElementById(`bag-${code}`)) await reload();
+  };
   setupNotice(bag);
   setupName(bag);
   const showFill = setupFill(bag);
@@ -658,21 +672,9 @@ async function viewBag(code) {
   setupBagLists(document.getElementById('bag-lists'), bag);
   setupItemStatus(document.getElementById('item-status'), code, reload);
   drawActivity(document.getElementById(`activity-${bag.id}`), bag.activity ?? []); // a copy saved for offline may not have it
-  document.getElementById('details').addEventListener('toggle', (e) => { detailsOpen = e.target.open ? code : null; });
   for (const kind of KINDS) {
     picker(document.getElementById(`pick-${kind}`), kind, bag[kind], (v) => saveBag(code, { [kind]: v }, { onSaved: showFill }));
   }
-
-  document.getElementById('add-item').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const form = e.currentTarget;
-    const data = Object.fromEntries(new FormData(form));
-    try {
-      await api(`/api/bags/${code}/items`, { method: 'POST', json: data });
-      await reload();
-      document.querySelector('#add-item input').focus();
-    } catch (err) { toast(err.message); }
-  });
 
   document.getElementById('items').addEventListener('click', async (e) => {
     const del = e.target.closest('[data-del-item]');
@@ -714,7 +716,7 @@ async function viewBag(code) {
         done++;
       } catch (err) { toast(err.message); }
     }
-    status.textContent = '';
+    status.textContent = 'Add photos';
     if (done) await reload();
   });
 
@@ -807,6 +809,7 @@ async function router() {
   if (location.pathname === '/review') history.replaceState(null, '', '/analysis'); // where held bags used to be listed
   const p = location.pathname;
   if (notice && p !== `/b/${notice.code}`) notice = null;
+  bagActions = null;
   setFab();
   let m;
   if (p === '/') return viewHome();

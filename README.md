@@ -28,7 +28,7 @@ Search for an item ("headlamp") to find which bag it is in and where that bag is
 - **Turn a photo**: the round arrow on a photo on the bag page gives it a quarter turn.
 - **Gallery** of bags with cover photo, location, item count and code, most recently changed first.
 - **Search** across item names, notes and search words, bag names, locations, notes and codes.
-- **Bag page**: photos (taken with the phone camera, downscaled to 1600px JPEG in the browser), items with quantities, edit, move an item to another bag, delete.
+- **Bag page**: the newest photo first (it is the bag's cover), then cards: where it is, what is in it, details and the activity log. On this page the camera button opens a short menu for the bag: **Photo and location** takes its picture and then asks where it is now, set with one tap; **Add or remove items** edits the list in place; the third entry is the usual camera that finds or adds a bag. Less used actions (label, plan, reminder, duplicate, archive, delete) sit together under More.
 - **Activity log**: every bag page ends with a dated list of what changed on it, recorded by itself: name, location, room, status, contents, tags, items and photos.
 - **QR label** per bag (`/b/<code>/label`), printable, with the 6-character code in text too. Codes skip look-alike characters (no 0/O, 1/I/L).
 - **Installable PWA**: manifest, icons, service worker. Recently opened bags, the gallery and their photos stay readable offline. Edits need a connection.
@@ -77,6 +77,7 @@ public/                index.html, app.js, styles.css, sw.js, manifest, icons
                        bag-picker.js (the page to name something and tick its bags)
                        duplicates.js (marking a bag as a duplicate)
                        analysis.js (the AI Analysis page, turning a photo)
+                       bag-actions.js (the camera button's menu on a bag page)
                        review.js (bags held for review: blurry photos, or no bag in them)
                        camera.js (live camera), capture.js (saving photos, the queue)
                        photo-queue.js (the camera button's photos, shown in the corner)
