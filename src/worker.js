@@ -84,6 +84,7 @@ async function route(request, env, ctx) {
     if (method === 'PUT') return setItemPhoto(request, env, Number(m[1]));
     if (method === 'DELETE') return setItemPhoto(null, env, Number(m[1]));
   }
+  if ((m = path.match(/^\/api\/items\/(\d+)\/page$/)) && method === 'POST') return itemToPage(env, Number(m[1]));
   if ((m = path.match(/^\/api\/items\/(\d+)$/))) {
     const id = Number(m[1]);
     if (method === 'PUT') return updateItem(request, env, id);
@@ -691,6 +692,38 @@ async function deleteItem(env, id) {
   ]);
   await dropItemPhoto(env, item.photo);
   return json({ ok: true });
+}
+
+// Gives one of a bag's listed items a page of its own: it becomes an item with a code, still in that bag,
+// and takes the line's name, notes, search words and photo. With a quantity above 1, one of them gets the
+// page and the line stays for the rest.
+async function itemToPage(env, id) {
+  const item = await env.DB.prepare('SELECT * FROM items WHERE id = ?').bind(id).first();
+  if (!item) throw new HttpError(404, 'No such item');
+  const bag = await requireBag(env, item.bag_id);
+  let code = newCode();
+  while (await env.DB.prepare('SELECT 1 FROM bags WHERE id = ?').bind(code).first()) code = newCode();
+  // The photo gets a copy under a key of its own, with a fingerprint, so the camera finds the item again.
+  const photo = [];
+  const file = item.photo && await env.PHOTOS.get(item.photo);
+  if (file) {
+    const data = await file.arrayBuffer();
+    const type = file.httpMetadata?.contentType || 'image/jpeg';
+    const key = `${code}-${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}.${item.photo.split('.').pop()}`;
+    const [embedding] = await Promise.all([tryEmbed(env, data, type), env.PHOTOS.put(key, data, { httpMetadata: { contentType: type } })]);
+    photo.push(env.DB.prepare('INSERT INTO photos (key, bag_id, embedding) VALUES (?, ?, ?)').bind(key, code, embedding));
+  }
+  const rest = item.quantity - 1;
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO bags (id, name, description, kind, inside) VALUES (?, ?, ?, 'item', ?)").bind(code, item.name, item.notes, bag.id),
+    ...addTags(env, code, tagList(item.keywords)),
+    ...photo,
+    rest > 0 ? env.DB.prepare('UPDATE items SET quantity = ? WHERE id = ?').bind(rest, id) : env.DB.prepare('DELETE FROM items WHERE id = ?').bind(id),
+    log(env, [entry(code, 'bag', `Item added from the list of "${bag.name}" (${bag.id})`), entry(bag.id, 'item', `"${item.name}" (${code}) given its own page`)]),
+    touch(env, bag.id),
+  ]);
+  if (rest <= 0) await dropItemPhoto(env, item.photo);
+  return getBag(env, code).then((r) => withStatus(r, 201));
 }
 
 // Adds many items at once from typed lines: { lines: ["2 x Headlamp", "Tent stakes x12", "Rope"] }, or one string with a line each.
