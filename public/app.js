@@ -2,7 +2,7 @@
 
 import { api, downscale, esc, toast } from './util.js';
 import { icon } from './icons.js';
-import { GROUPS, KINDS, badges, ask, chipPicker, colorOf, editName, label, lists, loadLists, splitPicks } from './tags.js';
+import { GROUPS, KINDS, badges, ask, chipPicker, colorOf, compactPicker, editName, label, lists, loadLists, splitPicks } from './tags.js';
 import { viewBulkEdit } from './bulk-edit.js';
 import { bell, homePlans, setupReminder, viewPlan, viewPlanForm } from './plans.js';
 import { getLists, setupBagLists, setupPages, viewListForm } from './bag-lists.js';
@@ -609,7 +609,8 @@ async function viewBag(code) {
 
     <section class="panel bag-card">
       <div id="container"></div>
-      ${['location', 'room'].map((k) => `<h2>${GROUPS[k].title}</h2><div id="pick-${k}"></div>`).join('')}
+      ${KINDS.filter((k) => !(isItem && k === 'contents')).map((k) => `<div class="field"><h2>${GROUPS[k].title}</h2><div id="pick-${k}"></div></div>`).join('')}
+      <div class="field"><h2>Lists</h2><div id="bag-lists"></div></div>
     </section>
 
     <section class="panel bag-card">
@@ -634,8 +635,6 @@ async function viewBag(code) {
           </li>`).join('')}
         ${bag.items.length + holds.length ? '' : '<li class="muted">Nothing listed yet. Tap the camera button to add what is inside.</li>'}
       </ul>`}
-      ${KINDS.filter((k) => !['location', 'room'].includes(k) && !(isItem && k === 'contents')).map((k) => `<h2>${GROUPS[k].title}</h2><div id="pick-${k}"></div>`).join('')}
-      <h2>Lists</h2><div id="bag-lists"></div>
     </section>
 
     <section class="panel bag-card">
@@ -691,7 +690,7 @@ async function viewBag(code) {
   drawActivity(document.getElementById(`activity-${bag.id}`), bag.activity ?? []); // a copy saved for offline may not have it
   for (const kind of KINDS) {
     if (!document.getElementById(`pick-${kind}`)) continue; // an item has no contents
-    picker(document.getElementById(`pick-${kind}`), kind, bag[kind], (v) => saveBag(code, { [kind]: v }, { onSaved: showFill }));
+    compactPicker(document.getElementById(`pick-${kind}`), kind, bag[kind], (v) => saveBag(code, { [kind]: v }, { onSaved: showFill }), (err) => toast(err.message));
   }
 
   // Which bag this is in. Any bag or item can go in a bag.

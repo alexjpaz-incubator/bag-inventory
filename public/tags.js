@@ -141,3 +141,27 @@ export async function chipPicker(el, kind, value, onChange, onError) {
   await loadLists(true);
   draw();
 }
+
+// On a bag's page: only what is chosen shows, and a tap opens every choice in a sheet along the bottom.
+export async function compactPicker(el, kind, value, onChange, onError) {
+  let now = value;
+  const draw = () => {
+    const on = splitPicks(now);
+    el.innerHTML = `<button type="button" class="picked" aria-label="Change ${esc(GROUPS[kind].title.toLowerCase())}">
+      ${on.map((n) => `<span class="tag c-${colorOf(kind, n)}">${label(kind, n)}</span>`).join('') || '<span class="muted">None</span>'}
+      <span class="picked-edit">${icon('pencil', 18)}</span></button>`;
+  };
+  el.addEventListener('click', async () => {
+    await ask(`<form method="dialog"><h2>${esc(GROUPS[kind].title)}</h2><div data-picker></div>
+      <div class="row" style="margin-top:16px"><span class="spacer"></span><button class="btn btn-primary">Done</button></div></form>`, {
+      setup: (dlg) => {
+        dlg.classList.add('sheet');
+        chipPicker(dlg.querySelector('[data-picker]'), kind, now, (v) => { now = v; onChange(v); }, onError);
+      },
+    });
+    draw();
+  });
+  draw();
+  await loadLists();
+  draw();
+}

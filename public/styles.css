@@ -383,3 +383,36 @@ dialog.sheet h2 { margin: 0 0 12px; overflow-wrap: anywhere; }
 .edit-items .list { margin-top: 12px; max-height: 45dvh; overflow-y: auto; }
 .tag[hidden] { display: none; }
 .in-bag { font-size: 1rem; padding: 8px 14px; }
+
+/* Compact: less air everywhere, and on a bag page only what is chosen, with the choices behind a tap */
+.topbar { padding: calc(6px + env(safe-area-inset-top)) 12px 6px; }
+.brand { font-size: 1rem; }
+main { padding: 10px 12px 100px; }
+h1 { font-size: 1.3rem; margin: 2px 0; }
+h2 { font-size: 1rem; margin: 16px 0 6px; }
+.btn { padding: 6px 13px; min-height: 36px; font-size: .95rem; }
+.chip { min-height: 36px; padding: 5px 12px; gap: 6px; font-size: .95rem; }
+.chips { gap: 6px; }
+.tags { margin: 6px 0; gap: 5px; }
+.gallery { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px; margin-top: 10px; }
+.card .body { padding: 6px 8px 8px; }
+.card .title { font-size: .9rem; line-height: 1.25; }
+.card .meta { font-size: .72rem; }
+.card .tag, .match .tag { font-size: .72rem; padding: 1px 6px; }
+.list li { padding: 7px 10px; gap: 8px; }
+.photos img { height: 140px; }
+.photos .add-photo { width: 92px; height: 140px; margin: 0; align-self: flex-start; }
+.panel { padding: 2px 12px 12px; }
+.bag-card { margin-top: 8px; }
+.bag-card > h2:first-child, .bag-card > .card-head:first-child h2, .card-head { margin-top: 10px; }
+.bag-card #container:not(:empty) { margin-top: 10px; }
+.field { display: flex; align-items: center; gap: 8px; border-top: 1px solid var(--line); min-height: 44px; }
+.field:first-child, #container:empty + .field { border-top: 0; }
+.bag-card > #container + .field { margin-top: 8px; }
+.field h2 { flex: none; width: 5.2em; margin: 0; font-size: .85rem; font-weight: 600; color: var(--muted); }
+.field > div { flex: 1; min-width: 0; }
+.picked { appearance: none; border: 0; background: none; font: inherit; color: inherit; width: 100%; min-height: 44px; padding: 6px 0; display: flex; flex-wrap: wrap; align-items: center; gap: 5px; text-align: left; cursor: pointer; }
+.picked .tag { font-size: .9rem; }
+.picked-edit { margin-left: auto; color: var(--muted); display: inline-flex; }
+.more-actions { gap: 6px; }
+#edit-bag label { margin-top: 8px; }
