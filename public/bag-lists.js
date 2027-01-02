@@ -1,7 +1,7 @@
 // Your own lists of bags: a page for each beside "All bags" on the home page, to swipe between.
 import { api, esc, toast } from './util.js';
 import { icon } from './icons.js';
-import { askText, loadLists as loadChoices } from './tags.js';
+import { ask, askText, loadLists as loadChoices } from './tags.js';
 import { bagPicker } from './bag-picker.js';
 
 // Taps on the bag page save by themselves, one at a time; views wait for them before they load.
@@ -153,8 +153,8 @@ export async function viewListForm(app, id, navigate) {
 
 // ---------- bag page: which lists it is on ----------
 
-export async function setupBagLists(el, bag) {
-  let lists;
+// Every list as a chip to tap. lists is changed in place.
+function listChips(el, bag, lists) {
   const draw = () => {
     el.innerHTML = `<div class="chips">${lists.map((l) => `<button type="button" class="chip" data-list="${l.id}" aria-pressed="${l.bags.includes(bag.id)}">${esc(l.name)}</button>`).join('')}
       <button type="button" class="chip plain" data-new>${icon('plus')}New list</button></div>`;
@@ -180,6 +180,26 @@ export async function setupBagLists(el, bag) {
       toast(`Not saved: ${err.message}`);
       if (l.bags.includes(bag.id) === on) set(l, !on); // unless tapped again since
     });
+  });
+  draw();
+}
+
+// Shows the lists this bag is on; a tap opens all of them in a sheet along the bottom.
+export async function setupBagLists(el, bag) {
+  let lists;
+  const draw = () => {
+    const on = lists.filter((l) => l.bags.includes(bag.id));
+    el.innerHTML = `<button type="button" class="picked" aria-label="Change lists">
+      ${on.map((l) => `<span class="tag">${esc(l.name)}</span>`).join('') || '<span class="muted">None</span>'}
+      <span class="picked-edit">${icon('pencil', 18)}</span></button>`;
+  };
+  el.addEventListener('click', async () => {
+    if (!lists) return;
+    await ask(`<form method="dialog"><h2>Lists</h2><div data-picker></div>
+      <div class="row" style="margin-top:16px"><span class="spacer"></span><button class="btn btn-primary">Done</button></div></form>`, {
+      setup: (dlg) => { dlg.classList.add('sheet'); listChips(dlg.querySelector('[data-picker]'), bag, lists); },
+    });
+    draw();
   });
   try { lists = await getLists(); draw(); }
   catch (err) { el.innerHTML = `<p class="muted">${esc(err.message)}</p>`; }
