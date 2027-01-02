@@ -87,7 +87,7 @@ async function viewHome() {
     </div>
     <div id="filters" hidden></div>
     <nav id="list-tabs" aria-label="Lists" hidden></nav>
-    <div id="pager"><section aria-label="All bags">
+    <div id="pager"><section aria-label="Everything">
       <div id="plans"></div>
       <div id="review-link"></div>
       <div id="results"></div>
