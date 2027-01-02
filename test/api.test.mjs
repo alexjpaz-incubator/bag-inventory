@@ -191,7 +191,7 @@ test('photo matching, name and tag suggestion', async () => {
   // Nothing to match yet, but a name and tags are suggested, and the lookup photo is not stored.
   assert.deepEqual((await identify('red')).data, {
     checked: true, match: null, similar: [],
-    suggestion: { name: 'red floral tote', description: 'A red print.', tags: ['red flowers', 'tote'], unclear: false },
+    suggestion: { kind: 'bag', name: 'red floral tote', description: 'A red print.', tags: ['red flowers', 'tote'], unclear: false },
   });
 
   const up = await call(`/api/bags/${red}/photos`, image('red'));
@@ -642,7 +642,7 @@ test('archiving, restoring and deleting', async () => {
 
 test('bags held for review', async () => {
   // The vision model says when a photo shows no bag.
-  assert.deepEqual((await identify('blur')).data.suggestion, { name: '', description: '', tags: [], unclear: true });
+  assert.deepEqual((await identify('blur')).data.suggestion, { kind: 'bag', name: '', description: '', tags: [], unclear: true });
 
   const [good, held] = [await newBag('Plaid tote', ['wool']), (await send('/api/bags', 'POST', { name: 'Unnamed bag', tags: ['wool'], review: 'Blurry photo' })).data.bag];
   assert.equal(held.review, 'Blurry photo');
@@ -760,4 +760,69 @@ test('the newest photo is the cover, and comes first on the bag page', async () 
   assert.equal((await call('/api/bags')).data.bags.find((b) => b.id === code).cover, second);
   assert.deepEqual((await call(`/api/bags/${code}`)).data.bag.photos.map((p) => p.key), [second, first]);
   await call(`/api/bags/${code}`, { method: 'DELETE' });
+});
+
+test('items that stand on their own, and bags that hold them', async () => {
+  // A photo of something that is not a bag is named as an item.
+  assert.deepEqual((await identify('lamp')).data.suggestion, { kind: 'item', name: 'Brass desk lamp', description: 'A brass lamp.', tags: ['lamp'], unclear: false });
+
+  const lamp = (await send('/api/bags', 'POST', { name: 'Brass desk lamp', kind: 'item', location: 'Attic' })).data.bag;
+  assert.deepEqual([lamp.kind, lamp.empty, lamp.inside, lamp.activity[0].text], ['item', false, null, 'Item added']);
+  const [box, crate] = [await newBag('Moving box'), await newBag('Crate')];
+  const get = async (code) => (await call(`/api/bags/${code}`)).data.bag;
+  const card = async (code) => (await call('/api/bags')).data.bags.find((b) => b.id === code);
+  assert.deepEqual([(await get(box)).kind, (await card(box)).empty], ['bag', true]); // what was saved before is a bag
+
+  // It has everything a bag has: photos that find it again, and a place.
+  await call(`/api/bags/${lamp.id}/photos`, image('blue'));
+  assert.equal((await identify('blue')).data.match.id, lamp.id);
+
+  // Into a bag: both pages say so, the bag is no longer empty, and it counts as one of its items.
+  const put = (code, inside) => send(`/api/bags/${code}`, 'PUT', { inside });
+  const inBox = (await put(lamp.id, box)).data.bag;
+  assert.deepEqual([inBox.inside, inBox.container, inBox.activity[0].text], [box, { id: box, name: 'Moving box' }, `Put in "Moving box" (${box})`]);
+  const full = await get(box);
+  assert.deepEqual([full.holds.map((h) => h.id), full.empty, full.activity[0].text], [[lamp.id], false, `"Brass desk lamp" (${lamp.id}) put in`]);
+  assert.deepEqual([(await card(box)).item_count, (await card(box)).empty, (await card(lamp.id)).container], [1, false, { id: box, name: 'Moving box' }]);
+  assert.equal((await call('/api/search?q=empty')).data.bags.some((b) => [box, lamp.id].includes(b.id)), false);
+
+  // Nothing goes in an item, a bag can't go in itself or in a bag that is inside it, and a bag with things in it stays a bag.
+  assert.equal((await put(crate, lamp.id)).res.status, 400);
+  assert.equal((await put(box, box)).res.status, 400);
+  assert.equal((await put(box, crate)).res.status, 200);
+  assert.equal((await put(crate, box)).res.status, 400);
+  assert.equal((await put(lamp.id, 'NOSUCH')).res.status, 404);
+  assert.equal((await send(`/api/bags/${box}`, 'PUT', { kind: 'item' })).res.status, 400);
+
+  // Moving to another bag and taking out.
+  assert.equal((await put(lamp.id, crate)).data.bag.activity[0].text, `Put in "Crate" (${crate})`);
+  assert.deepEqual((await get(box)).holds, []);
+  assert.deepEqual([(await put(lamp.id, '')).data.bag.inside, (await get(crate)).holds.map((h) => h.id)], [null, [box]]);
+
+  // An empty bag can become an item and back. Combining bags keeps what was inside; deleting a bag keeps it too.
+  await put(box, '');
+  assert.equal((await send(`/api/bags/${crate}`, 'PUT', { kind: 'item' })).data.bag.kind, 'item');
+  assert.equal((await send(`/api/bags/${crate}`, 'PUT', { kind: 'bag' })).data.bag.kind, 'bag');
+  await put(lamp.id, box);
+  assert.deepEqual((await send(`/api/bags/${box}/merge`, 'POST', { into: crate })).data.bag.holds.map((h) => h.id), [lamp.id]);
+  await call(`/api/bags/${crate}`, { method: 'DELETE' });
+  assert.equal((await get(lamp.id)).inside, null);
+  await call(`/api/bags/${lamp.id}`, { method: 'DELETE' });
+});
+
+test('migration keeps every saved bag a bag', () => {
+  const db = new DatabaseSync(':memory:');
+  const files = readdirSync('migrations').sort();
+  const upTo = files.indexOf('0016_kinds.sql');
+  for (const f of files.slice(0, upTo)) db.exec(readFileSync(join('migrations', f), 'utf8'));
+  db.exec(`INSERT INTO bags (id, name, location, review) VALUES ('AAAAAA', 'Red tote', 'Attic', ''), ('BBBBBB', 'Unnamed bag', '', 'No bag in the photo'), ('CCCCCC', 'Unnamed bag', '', 'Blurry photo');
+    INSERT INTO items (bag_id, name) VALUES ('AAAAAA', 'Comb');
+    INSERT INTO photos (key, bag_id) VALUES ('AAAAAA-1.jpg', 'AAAAAA')`);
+  db.exec(readFileSync(join('migrations', files[upTo]), 'utf8'));
+  assert.deepEqual(db.prepare('SELECT id, name, location, kind, inside, review FROM bags ORDER BY id').all().map((r) => ({ ...r })), [
+    { id: 'AAAAAA', name: 'Red tote', location: 'Attic', kind: 'bag', inside: null, review: '' },
+    { id: 'BBBBBB', name: 'Unnamed bag', location: '', kind: 'item', inside: null, review: 'Not a bag' },
+    { id: 'CCCCCC', name: 'Unnamed bag', location: '', kind: 'bag', inside: null, review: 'Blurry photo' },
+  ]);
+  assert.deepEqual([db.prepare('SELECT COUNT(*) AS n FROM items').get().n, db.prepare('SELECT COUNT(*) AS n FROM photos').get().n], [1, 1]);
 });

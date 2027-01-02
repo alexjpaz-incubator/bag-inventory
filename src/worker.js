@@ -144,13 +144,17 @@ async function route(request, env, ctx) {
 
 // What a bag card shows. The cover is the newest photo: how the bag looks now.
 const SUMMARY = `b.*,
-  (SELECT COUNT(*) FROM items i WHERE i.bag_id = b.id) AS item_count,
+  (SELECT COUNT(*) FROM items i WHERE i.bag_id = b.id) + (SELECT COUNT(*) FROM bags x WHERE x.inside = b.id AND x.archived_at IS NULL AND x.review = '') AS item_count,
+  (SELECT json_object('id', c.id, 'name', c.name) FROM bags c WHERE c.id = b.inside) AS container,
   (SELECT p.key FROM photos p WHERE p.bag_id = b.id ORDER BY p.created_at DESC, p.key DESC LIMIT 1) AS cover,
   (SELECT json_group_array(t.tag) FROM bag_tags t WHERE t.bag_id = b.id) AS tags,
   (SELECT json_object('note', r.note, 'date', r.date) FROM reminders r WHERE r.bag_id = b.id) AS reminder`;
 // A bag with no items and no contents is empty. Nothing sets that by hand; the bags.empty column (migration 0009) is no longer used.
-const IS_EMPTY = "(b.contents = '' AND NOT EXISTS (SELECT 1 FROM items i WHERE i.bag_id = b.id))";
-const summary = (row) => ({ ...row, empty: !row.contents && !row.item_count, tags: JSON.parse(row.tags), reminder: JSON.parse(row.reminder) });
+// Only a bag can be empty; an item (kind 'item', migration 0016) holds nothing.
+const IS_EMPTY = "(b.kind = 'bag' AND b.contents = '' AND NOT EXISTS (SELECT 1 FROM items i WHERE i.bag_id = b.id) AND NOT EXISTS (SELECT 1 FROM bags x WHERE x.inside = b.id))";
+const summary = (row) => ({
+  ...row, empty: row.kind === 'bag' && !row.contents && !row.item_count, tags: JSON.parse(row.tags), reminder: JSON.parse(row.reminder), container: JSON.parse(row.container),
+});
 
 // A bag in use: not archived, and not held for review. Everything that lists bags or their items uses it.
 const USED = "b.archived_at IS NULL AND b.review = ''";
@@ -172,7 +176,7 @@ async function listBags(env, which) {
 async function getBag(env, code) {
   const bag = await env.DB.prepare('SELECT * FROM bags WHERE id = ?').bind(code).first();
   if (!bag) throw new HttpError(404, 'No bag with that code');
-  const [items, photos, tags, reminders, activity, originals, duplicates] = await env.DB.batch([
+  const [items, photos, tags, reminders, activity, originals, duplicates, holds, containers] = await env.DB.batch([
     env.DB.prepare('SELECT * FROM items WHERE bag_id = ? ORDER BY name COLLATE NOCASE').bind(code),
     env.DB.prepare('SELECT key, bag_id, created_at FROM photos WHERE bag_id = ? ORDER BY created_at DESC, key DESC').bind(code),
     env.DB.prepare('SELECT tag FROM bag_tags WHERE bag_id = ? ORDER BY tag').bind(code),
@@ -180,9 +184,12 @@ async function getBag(env, code) {
     readLog(env, code),
     env.DB.prepare('SELECT id, name FROM bags WHERE id = ?').bind(bag.duplicate_of),
     env.DB.prepare('SELECT id, name FROM bags WHERE duplicate_of = ? ORDER BY name COLLATE NOCASE, id').bind(code),
+    env.DB.prepare(`SELECT ${SUMMARY} FROM bags b WHERE b.inside = ? AND ${USED} ORDER BY b.name COLLATE NOCASE, b.id`).bind(code),
+    env.DB.prepare('SELECT id, name FROM bags WHERE id = ?').bind(bag.inside),
   ]);
   return json({ bag: {
-    ...bag, empty: !bag.contents && !items.results.length, items: items.results, photos: photos.results, tags: tags.results.map((t) => t.tag), reminder: reminders.results[0] ?? null,
+    ...bag, empty: bag.kind === 'bag' && !bag.contents && !items.results.length && !holds.results.length, items: items.results,
+    holds: holds.results.map(summary), container: containers.results[0] ?? null, photos: photos.results, tags: tags.results.map((t) => t.tag), reminder: reminders.results[0] ?? null,
     activity: activity.results, original: originals.results[0] ?? null, duplicates: duplicates.results,
   } });
 }
@@ -191,14 +198,16 @@ async function createBag(request, env) {
   const data = await body(request);
   const name = requiredText(data.name, 'name');
   const review = text(data.review).slice(0, 100);
+  const kind = data.kind === 'item' ? 'item' : 'bag';
+  const what = kind === 'item' ? 'Item' : 'Bag';
   for (let attempt = 0; attempt < 5; attempt++) {
     const code = newCode();
     try {
       await env.DB.batch([
-        env.DB.prepare(`INSERT INTO bags (id, name, description, review, ${GROUPS.join(', ')}) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
-          .bind(code, name, text(data.description), review, ...GROUPS.map((g) => picks(data[g]))),
+        env.DB.prepare(`INSERT INTO bags (id, name, description, review, kind, ${GROUPS.join(', ')}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+          .bind(code, name, text(data.description), review, kind, ...GROUPS.map((g) => picks(data[g]))),
         ...addTags(env, code, tagList(data.tags)),
-        log(env, [entry(code, 'bag', review ? `Bag added and held for review: ${review}` : 'Bag added')]),
+        log(env, [entry(code, 'bag', review ? `${what} added and held for review: ${review}` : `${what} added`)]),
       ]);
       return getBag(env, code).then((r) => withStatus(r, 201));
     } catch (err) {
@@ -217,9 +226,15 @@ async function updateBag(request, env, code) {
   const groups = Object.fromEntries(GROUPS.map((g) => [g, data[g] !== undefined ? picks(data[g]) : bag[g]]));
   const tags = data.tags === undefined ? bag.tags : tagList(data.tags);
   const willHold = data.will_hold === undefined ? bag.will_hold : text(data.will_hold).slice(0, 200);
+  const kind = data.kind === undefined ? bag.kind : data.kind === 'item' ? 'item' : 'bag';
+  if (kind === 'item' && bag.kind === 'bag' && bag.item_count) throw new HttpError(400, 'Take out what is inside first');
+  const inside = data.inside === undefined ? bag.inside : text(data.inside).toUpperCase() || null;
+  const moved = inside !== bag.inside ? await placeChanges(env, bag, inside) : [];
   await env.DB.batch([
-    env.DB.prepare(`UPDATE bags SET name = ?, will_hold = ?, ${GROUPS.map((g) => `${g} = ?`).join(', ')},
-      updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?`).bind(name, willHold, ...GROUPS.map((g) => groups[g]), code),
+    env.DB.prepare(`UPDATE bags SET name = ?, will_hold = ?, kind = ?, inside = ?, ${GROUPS.map((g) => `${g} = ?`).join(', ')},
+      updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?`).bind(name, willHold, kind, inside, ...GROUPS.map((g) => groups[g]), code),
+    ...(inside && inside !== bag.inside ? [touch(env, inside)] : []),
+    log(env, [...(kind !== bag.kind ? [entry(code, 'name', kind === 'item' ? 'Now an item' : 'Now a bag')] : []), ...moved]),
     ...(data.tags === undefined ? [] : [
       env.DB.prepare('DELETE FROM bag_tags WHERE bag_id = ?').bind(code),
       ...addTags(env, code, tags),
@@ -227,6 +242,24 @@ async function updateBag(request, env, code) {
     log(env, bagChanges(asLists(bag), asLists({ name, ...groups, tags, will_hold: willHold }))),
   ]);
   return getBag(env, code);
+}
+
+// Checks that a thing may go in the bag with code inside (or out, with null), and says what the log gets.
+async function placeChanges(env, bag, inside) {
+  const entries = [];
+  if (bag.container) {
+    entries.push(entry(bag.id, 'item', `Taken out of "${bag.container.name}" (${bag.container.id})`), entry(bag.container.id, 'item', `"${bag.name}" (${bag.id}) taken out`));
+  }
+  if (!inside) return entries;
+  const into = await env.DB.prepare('SELECT id, name, kind, inside FROM bags WHERE id = ?').bind(inside).first();
+  if (!into) throw new HttpError(404, 'No bag with that code');
+  if (into.kind !== 'bag') throw new HttpError(400, `"${into.name}" is not a bag, so nothing can go in it`);
+  // A bag can't end up inside itself, however many bags are in between.
+  for (let up = into, steps = 0; up; up = up.inside && await env.DB.prepare('SELECT id, inside FROM bags WHERE id = ?').bind(up.inside).first()) {
+    if (up.id === bag.id || ++steps > 20) throw new HttpError(400, "A bag can't go inside itself");
+  }
+  entries.push(entry(bag.id, 'item', `Put in "${into.name}" (${into.id})`), entry(into.id, 'item', `"${bag.name}" (${bag.id}) put in`));
+  return entries;
 }
 
 // A bag as the activity log compares it: every group as an array, like tags.
@@ -284,6 +317,8 @@ async function mergeBag(request, env, code) {
     env.DB.prepare('UPDATE bags SET contents = ?, status = ?, will_hold = ? WHERE id = ?')
       .bind(picks(`${to.contents},${from.contents}`), picks(`${to.status},${from.status}`), willHold, into),
     env.DB.prepare('UPDATE items SET bag_id = ? WHERE bag_id = ?').bind(into, code),
+    // What was in the emptied bag is in the other one now. If that one was itself in the emptied bag, it takes its place.
+    env.DB.prepare('UPDATE bags SET inside = CASE WHEN id = ?1 THEN ?3 ELSE ?1 END WHERE inside = ?2 AND id <> ?2').bind(into, code, from.inside === into ? to.inside : from.inside),
     env.DB.prepare('UPDATE photos SET bag_id = ? WHERE bag_id = ?').bind(into, code),
     env.DB.prepare('INSERT OR IGNORE INTO bag_tags (bag_id, tag) SELECT ?, tag FROM bag_tags WHERE bag_id = ?').bind(into, code),
     env.DB.prepare('DELETE FROM bag_tags WHERE bag_id = ?').bind(code),
@@ -345,6 +380,7 @@ async function deleteBag(env, code) {
   if (results.length) await env.PHOTOS.delete(results.map((r) => r.key));
   await env.DB.batch([
     env.DB.prepare('DELETE FROM items WHERE bag_id = ?').bind(code),
+    env.DB.prepare('UPDATE bags SET inside = NULL WHERE inside = ?').bind(code), // what was in it is kept
     env.DB.prepare('DELETE FROM photos WHERE bag_id = ?').bind(code),
     env.DB.prepare('DELETE FROM bag_tags WHERE bag_id = ?').bind(code),
     env.DB.prepare('DELETE FROM activity WHERE bag_id = ?').bind(code),

@@ -79,8 +79,8 @@ test('a photo with no bag in it, or only blur, makes a bag held for review', asy
   suggestion = { name: '', unclear: true };
   const job = await add(true);
   assert.equal(job.status, 'new');
-  assert.deepEqual([sent.name, sent.review], ['Unnamed bag', 'No bag in the photo']);
-  assert.equal(job.bag.review, 'No bag in the photo');
+  assert.deepEqual([sent.name, sent.review], ['Unnamed bag', "Can't tell what it is"]);
+  assert.equal(job.bag.review, "Can't tell what it is");
   suggestion = { name: 'Red tote' };
 
   // Blur is measured in the browser. Here every photo is a flat gray, or half black and half white.

@@ -40,7 +40,7 @@ It stays out of your bags until you keep it. If it is no use, delete it and take
 export async function reviewSection(el, card) {
   const { bags } = await api('/api/bags?review=1');
   el.innerHTML = `<p class="muted">${bags.length
-    ? 'New bags whose photo was too blurry, or showed no bag. Open one to keep or delete it.'
+    ? 'New ones whose photo was too blurry to tell what it shows. Open one to keep or delete it.'
     : 'Nothing to look at. A photo that is too blurry, or shows no bag, waits here instead of joining your bags.'}</p>
     <div class="gallery">${bags.map(card).join('')}</div>`;
   return bags.length;
