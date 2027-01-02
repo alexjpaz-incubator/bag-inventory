@@ -628,6 +628,7 @@ async function viewBag(code) {
             ${itemThumb(i)}
             <span class="qty">${i.quantity}</span>
             <div class="grow"><div>${esc(i.name)}</div>${i.notes ? `<div class="sub">${esc(i.notes)}</div>` : ''}</div>
+            <button class="icon-btn" data-page-item="${i.id}" aria-label="Give ${esc(i.name)} its own page" title="Give it its own page">${icon('open-in-new', 20)}</button>
             <button class="icon-btn" data-edit-item="${i.id}" aria-label="Edit ${esc(i.name)}">✎</button>
             <button class="icon-btn" data-del-item="${i.id}" aria-label="Remove ${esc(i.name)}">✕</button>
           </li>`).join('')}
@@ -727,6 +728,18 @@ async function viewBag(code) {
     if (out) return takeOut(out.dataset.takeOut);
     const del = e.target.closest('[data-del-item]');
     const edit = e.target.closest('[data-edit-item]');
+    const page = e.target.closest('[data-page-item]');
+    if (page) {
+      const item = bag.items.find((i) => String(i.id) === page.dataset.pageItem);
+      const ok = await ask(`<form method="dialog"><h2 style="margin-top:0">Give ${esc(item.name)} its own page?</h2>
+        <p class="muted">It gets its own code, photos, location and label, and stays in this bag.${item.quantity > 1 ? ` One of the ${item.quantity} gets the page; the rest stay on the list.` : ''}</p>
+        <div class="row"><button class="btn" value="">Cancel</button><span class="spacer"></span><button class="btn btn-primary" value="yes">Give it a page</button></div></form>`);
+      if (!ok) return;
+      page.disabled = true;
+      try { navigate(`/b/${(await api(`/api/items/${item.id}/page`, { method: 'POST' })).bag.id}`); }
+      catch (err) { toast(err.message); page.disabled = false; }
+      return;
+    }
     if (del) {
       try { await api(`/api/items/${del.dataset.delItem}`, { method: 'DELETE' }); await reload(); }
       catch (err) { toast(err.message); }

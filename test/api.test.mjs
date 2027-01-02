@@ -810,6 +810,33 @@ test('items that stand on their own, and bags that hold them', async () => {
   await call(`/api/bags/${lamp.id}`, { method: 'DELETE' });
 });
 
+test('a listed item gets its own page', async () => {
+  const box = await newBag('Gear box');
+  const get = async (code) => (await call(`/api/bags/${code}`)).data.bag;
+  // A line with a photo, notes and search words; the photo is what finds the item again.
+  const line = (await call(`/api/bags/${box}/items/photo`, image('blue'))).data.items[0];
+  await send(`/api/items/${line.id}`, 'PUT', { notes: 'Spare batteries inside' });
+  const made = await call(`/api/items/${line.id}/page`, { method: 'POST' });
+  assert.equal(made.res.status, 201);
+  const item = made.data.bag;
+  assert.deepEqual([item.kind, item.name, item.description, item.inside, item.container, item.tags, item.photos.length],
+    ['item', 'Black blue', 'Spare batteries inside', box, { id: box, name: 'Gear box' }, ['blue gear', 'camping'], 1]);
+  assert.equal(item.activity[0].text, `Item added from the list of "Gear box" (${box})`);
+  assert.equal((await call(`/photos/${item.photos[0].key}`)).data, 'jpeg|blue');
+  assert.equal((await call(`/photos/${line.photo}`)).res.status, 404); // the line's own copy is gone with the line
+  assert.equal((await identify('blue')).data.match.id, item.id);
+  const after = await get(box);
+  assert.deepEqual([after.items, after.holds.map((h) => h.id), after.empty, after.activity[0].text], [[], [item.id], false, `"Black blue" (${item.id}) given its own page`]);
+
+  // Of several, one gets the page and the rest stay on the list. A line without a photo works too.
+  const ropes = (await send(`/api/bags/${box}/items`, 'POST', { name: 'Rope', quantity: 3 })).data.item;
+  const rope = (await call(`/api/items/${ropes.id}/page`, { method: 'POST' })).data.bag;
+  assert.deepEqual([rope.name, rope.photos, rope.inside], ['Rope', [], box]);
+  assert.deepEqual((await get(box)).items.map((i) => [i.name, i.quantity]), [['Rope', 2]]);
+  assert.equal((await call('/api/items/999999/page', { method: 'POST' })).res.status, 404);
+  for (const code of [item.id, rope.id, box]) await call(`/api/bags/${code}`, { method: 'DELETE' });
+});
+
 test('migration keeps every saved bag a bag', () => {
   const db = new DatabaseSync(':memory:');
   const files = readdirSync('migrations').sort();
