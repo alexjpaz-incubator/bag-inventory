@@ -382,3 +382,4 @@ dialog.sheet h2 { margin: 0 0 12px; overflow-wrap: anywhere; }
 .where-now .row, .edit-items .row { margin-top: 16px; }
 .edit-items .list { margin-top: 12px; max-height: 45dvh; overflow-y: auto; }
 .tag[hidden] { display: none; }
+.in-bag { font-size: 1rem; padding: 8px 14px; }

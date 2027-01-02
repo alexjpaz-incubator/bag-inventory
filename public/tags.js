@@ -63,7 +63,8 @@ export function label(kind, name) {
   return `${i ? icon(i) : ''}<span>${esc(name)}</span>`;
 }
 export const badge = (kind, name, extra = '') => `<span class="tag c-${colorOf(kind, name)}">${label(kind, name)}${extra}</span>`;
-export const badges = (bag, kinds = KINDS) => kinds.flatMap((k) => splitPicks(bag[k]).map((n) => badge(k, n))).join('')
+export const badges = (bag, kinds = KINDS) => (bag.container ? `<span class="tag c-gray">${icon('purse')}<span>In ${esc(bag.container.name)}</span></span>` : '')
+  + kinds.flatMap((k) => splitPicks(bag[k]).map((n) => badge(k, n))).join('')
   + (kinds.includes('contents') ? fillBadges(bag) : '');
 // Whether a bag is empty, and what it is meant to hold.
 const fillBadges = (bag) => (bag.empty ? `<span class="tag c-gray">${icon('tray')}<span>Empty</span></span>` : '')

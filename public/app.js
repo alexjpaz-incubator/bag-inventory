@@ -87,7 +87,7 @@ async function viewHome() {
     </div>
     <div id="filters" hidden></div>
     <nav id="list-tabs" aria-label="Lists" hidden></nav>
-    <div id="pager"><section aria-label="All bags">
+    <div id="pager"><section aria-label="Everything">
       <div id="plans"></div>
       <div id="review-link"></div>
       <div id="results"></div>
@@ -240,7 +240,7 @@ function noticeHtml(bag) {
     return `<div class="notice" id="notice"><p>This looks like the bag in your photo.</p>
       <div class="row"><button type="button" class="btn" data-notice="add">Add photo</button><button type="button" class="btn" data-notice="split">Not this bag</button></div></div>`;
   }
-  return `<div class="notice" id="notice"><p>${notice.checked ? 'New bag added.' : "New bag added. I couldn't check whether you already have it."}</p>
+  return `<div class="notice" id="notice"><p>${notice.checked ? `New ${bag.kind === 'item' ? 'item' : 'bag'} added.` : `New ${bag.kind === 'item' ? 'item' : 'bag'} added. I couldn't check whether you already have it.`}</p>
     <div class="row"><button type="button" class="btn" data-notice="merge">Already have it?</button></div></div>`;
 }
 
@@ -340,7 +340,7 @@ function jobRow(j) {
     waiting: 'Waiting…',
     working: '<span class="spinner small"></span> Checking…',
     failed: `Failed: ${esc(j.error)}`,
-    new: j.bag?.review ? `Held for review: ${esc(j.bag.review)}` : j.checked === false ? "New bag. Couldn't check for a match." : 'New bag',
+    new: j.bag?.review ? `Held for review: ${esc(j.bag.review)}` : j.checked === false ? `New ${j.bag?.kind === 'item' ? 'item' : 'bag'}. Couldn't check for a match.` : j.bag?.kind === 'item' ? 'New item' : 'New bag',
     added: `Added to this bag${j.bag ? ` (${esc(j.bag.id)})` : ''}`,
   }[j.status];
   const done = j.status === 'new' || j.status === 'added';
@@ -580,6 +580,7 @@ function setupFill(bag) {
 
 // What the camera button does on the bag page that is showing: set by viewBag.
 let bagActions = null;
+let bagPlace = null; // asks which bag the one showing is in
 
 async function viewBag(code) {
   let bag;
@@ -591,6 +592,8 @@ async function viewBag(code) {
     return;
   }
   const total = bag.items.reduce((n, i) => n + i.quantity, 0);
+  const isItem = bag.kind === 'item';
+  const holds = bag.holds ?? []; // a copy saved for offline may not have it
   app.innerHTML = `
     <div id="bag-${esc(bag.id)}"></div>
     <div id="archived"></div>
@@ -605,30 +608,42 @@ async function viewBag(code) {
     <div id="state"></div>
 
     <section class="panel bag-card">
+      <div id="container"></div>
       ${['location', 'room'].map((k) => `<h2>${GROUPS[k].title}</h2><div id="pick-${k}"></div>`).join('')}
     </section>
 
     <section class="panel bag-card">
-      <div class="row card-head"><h2>Items <span class="muted">(${bag.items.length} ${bag.items.length === 1 ? 'kind' : 'kinds'}, ${total} total)</span></h2><span class="spacer"></span>
+      ${isItem ? '' : `<div class="row card-head"><h2>Items <span class="muted">(${bag.items.length + holds.length} ${bag.items.length + holds.length === 1 ? 'kind' : 'kinds'}, ${total + holds.length} total)</span></h2><span class="spacer"></span>
         <a class="btn" href="/b/${esc(bag.id)}/items" data-link>${icon('camera', 20)}Add items</a></div>
       <div id="item-status"></div>
       <ul class="list" id="items">
-        ${bag.items.length ? bag.items.map((i) => `
+        ${holds.map((h) => `
+          <li data-held="${esc(h.id)}">
+            ${h.cover ? `<a class="item-thumb" href="/b/${esc(h.id)}" data-link><img src="/photos/${esc(h.cover)}" alt="" loading="lazy"></a>` : ''}
+            <a class="grow" href="/b/${esc(h.id)}" data-link><div>${esc(h.name)}</div><div class="sub">${h.kind === 'item' ? 'Item' : 'Bag'} with its own page · <span class="code">${esc(h.id)}</span></div></a>
+            <button class="icon-btn" data-take-out="${esc(h.id)}" aria-label="Take ${esc(h.name)} out">✕</button>
+          </li>`).join('')}
+        ${bag.items.map((i) => `
           <li data-item="${i.id}">
             ${itemThumb(i)}
             <span class="qty">${i.quantity}</span>
             <div class="grow"><div>${esc(i.name)}</div>${i.notes ? `<div class="sub">${esc(i.notes)}</div>` : ''}</div>
             <button class="icon-btn" data-edit-item="${i.id}" aria-label="Edit ${esc(i.name)}">✎</button>
             <button class="icon-btn" data-del-item="${i.id}" aria-label="Remove ${esc(i.name)}">✕</button>
-          </li>`).join('') : '<li class="muted">Nothing listed yet. Tap the camera button to add what is inside.</li>'}
-      </ul>
-      ${KINDS.filter((k) => !['location', 'room'].includes(k)).map((k) => `<h2>${GROUPS[k].title}</h2><div id="pick-${k}"></div>`).join('')}
+          </li>`).join('')}
+        ${bag.items.length + holds.length ? '' : '<li class="muted">Nothing listed yet. Tap the camera button to add what is inside.</li>'}
+      </ul>`}
+      ${KINDS.filter((k) => !['location', 'room'].includes(k) && !(isItem && k === 'contents')).map((k) => `<h2>${GROUPS[k].title}</h2><div id="pick-${k}"></div>`).join('')}
       <h2>Lists</h2><div id="bag-lists"></div>
     </section>
 
     <section class="panel bag-card">
       <div class="row card-head"><h2>Details</h2><span class="spacer"></span><span class="muted">Code <span class="code">${esc(bag.id)}</span></span></div>
       ${bag.description ? `<p class="muted">${esc(bag.description)}</p>` : ''}
+      <div class="chips" role="group" aria-label="What it is" id="kind">
+        <button type="button" class="chip" data-kind="bag" aria-pressed="${!isItem}">${icon('purse')}Bag: holds things</button>
+        <button type="button" class="chip" data-kind="item" aria-pressed="${isItem}">${icon('package-variant')}Item</button>
+      </div>
       <form id="edit-bag">
         ${bagForm(bag)}
         <div class="row" style="margin-top:12px"><button class="btn btn-primary" type="submit">Save</button><span class="spacer"></span><span class="muted" style="font-size:.85rem">Updated ${timeAgo(bag.updated_at)}</span></div>
@@ -648,7 +663,7 @@ async function viewBag(code) {
 
   // Plans, reminders and duplicate marks: one that is set shows under the photos, the rest wait as buttons under More.
   const slot = (id, set) => document.getElementById(set ? 'state' : 'more').appendChild(Object.assign(document.createElement('div'), { id }));
-  slot('fill', bag.will_hold);
+  if (!isItem) slot('fill', bag.will_hold);
   slot('reminder', bag.reminder);
   slot('duplicate', bag.original || bag.duplicates?.length);
 
@@ -656,13 +671,14 @@ async function viewBag(code) {
   bagActions = async () => {
     const act = await bagMenu(bag);
     if (act === 'find') return 'find';
+    if (act === 'place') return bagPlace?.();
     const changed = act === 'photo' ? await photoAndLocation(bag) : act === 'items' ? await editItems(bag) : false;
     if (changed === 'camera') navigate(`/b/${code}/items`);
     else if (changed && document.getElementById(`bag-${code}`)) await reload();
   };
   setupNotice(bag);
   setupName(bag);
-  const showFill = setupFill(bag);
+  const showFill = isItem ? () => {} : setupFill(bag);
   setupReminder(document.getElementById('reminder'), bag);
   setupDuplicate(document.getElementById('duplicate'), bag, {
     pick: () => pickBag(bag.id, [], { title: 'Which bag is it a duplicate of?', only: (b) => !b.duplicate_of }), reload, navigate,
@@ -670,13 +686,45 @@ async function viewBag(code) {
   setupReview(document.getElementById('review'), bag, { reload });
   setupArchive(document.getElementById('archived'), document.getElementById('archive-actions'), bag, { reload, navigate });
   setupBagLists(document.getElementById('bag-lists'), bag);
-  setupItemStatus(document.getElementById('item-status'), code, reload);
+  if (!isItem) setupItemStatus(document.getElementById('item-status'), code, reload);
   drawActivity(document.getElementById(`activity-${bag.id}`), bag.activity ?? []); // a copy saved for offline may not have it
   for (const kind of KINDS) {
+    if (!document.getElementById(`pick-${kind}`)) continue; // an item has no contents
     picker(document.getElementById(`pick-${kind}`), kind, bag[kind], (v) => saveBag(code, { [kind]: v }, { onSaved: showFill }));
   }
 
-  document.getElementById('items').addEventListener('click', async (e) => {
+  // Which bag this is in. Any bag or item can go in a bag.
+  const place = async () => {
+    const into = await pickBag(bag.id, [], { title: `Which bag is ${esc(bag.name)} in?`, only: (b) => b.kind !== 'item' });
+    if (!into) return;
+    try { await api(`/api/bags/${code}`, { method: 'PUT', json: { inside: into } }); toast('Put in the bag'); await reload(); }
+    catch (err) { toast(err.message); }
+  };
+  const takeOut = async (id) => {
+    try { await api(`/api/bags/${id}`, { method: 'PUT', json: { inside: '' } }); toast('Taken out'); await reload(); }
+    catch (err) { toast(err.message); }
+  };
+  bagPlace = place;
+  const containerEl = document.getElementById('container');
+  containerEl.innerHTML = bag.container
+    ? `<h2>In a bag</h2><div class="row"><a class="tag c-gray in-bag" href="/b/${esc(bag.container.id)}" data-link>${icon('purse', 18)}<span>${esc(bag.container.name)}</span></a>
+        <button type="button" class="btn" data-act="place">Move</button><button type="button" class="btn" data-act="out">Take out</button></div>`
+    : `<div class="row card-head"><button type="button" class="btn" data-act="place">${icon('purse', 20)}Put in a bag</button></div>`;
+  containerEl.addEventListener('click', (e) => {
+    const act = e.target.closest('[data-act]')?.dataset.act;
+    if (act === 'place') place();
+    if (act === 'out') takeOut(code);
+  });
+  document.getElementById('kind').addEventListener('click', async (e) => {
+    const kind = e.target.closest('[data-kind]')?.dataset.kind;
+    if (!kind || kind === bag.kind) return;
+    try { await api(`/api/bags/${code}`, { method: 'PUT', json: { kind } }); await reload(); }
+    catch (err) { toast(err.message); }
+  });
+
+  document.getElementById('items')?.addEventListener('click', async (e) => {
+    const out = e.target.closest('[data-take-out]');
+    if (out) return takeOut(out.dataset.takeOut);
     const del = e.target.closest('[data-del-item]');
     const edit = e.target.closest('[data-edit-item]');
     if (del) {

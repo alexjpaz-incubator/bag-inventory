@@ -4,14 +4,14 @@ import { Buffer } from 'node:buffer';
 const EMBED_MODEL = '@cf/google/embeddinggemma-2';
 const VISION_MODEL = '@cf/google/gemma-4-26b-a4b-it';
 
-const DESCRIBE_PROMPT = `Describe this bag for a home inventory. All photos show the same bag. Ignore the background.
-Reply with JSON only: {"bag": true or false, "name": "...", "pattern": "...", "tags": ["..."]}
-bag: false when no bag can be made out in any photo: too blurry, too dark, too close, or a photo of something else. Then leave the rest empty.
-name: 2 to 5 words: main colors, then the print, then the bag type, e.g. "Teal paisley tote".
-pattern: one short sentence describing the colors and print.
-tags: 3 to 6 short lowercase tags someone would search for: motifs with their color ("pink flowers", "green leaves"), background color ("black background"), print style ("paisley", "plaid"), and bag type ("tote").`;
+const DESCRIBE_PROMPT = `Describe the thing in these photos for a home inventory. All photos show the same thing. Ignore the background.
+Reply with JSON only: {"kind": "bag", "item" or "none", "name": "...", "pattern": "...", "tags": ["..."]}
+kind: "bag" for anything made to carry or hold other things: a bag, tote, pouch, backpack, suitcase, case, bin, box or basket. "item" for any other object. "none" when nothing can be made out in any photo: too blurry, too dark or too close. Then leave the rest empty.
+name: 2 to 5 words: main colors, then the print or material, then what it is, e.g. "Teal paisley tote", "Black headlamp".
+pattern: one short sentence describing its colors and look.
+tags: 3 to 6 short lowercase tags someone would search for: motifs with their color ("pink flowers", "green leaves"), background color ("black background"), print style ("paisley", "plaid"), and what it is ("tote", "flashlight").`;
 
-const SAME_BAG_PROMPT = `Do both photos show the same physical bag? It must have the same print (same motifs, same colors) and be the same kind and shape of bag. The angle, lighting, crop and background may differ, and a photo may show only part of the bag. Many bags look alike, so compare the motifs closely.
+const SAME_BAG_PROMPT = `Do both photos show the same physical object? It must have the same print (same motifs, same colors) and be the same kind and shape of thing. The angle, lighting, crop and background may differ, and a photo may show only part of it. Many bags look alike, so compare the motifs closely.
 Reply with JSON only: {"reason": "<one short sentence>", "same": true or false}`;
 
 const ITEM_PROMPT = `Name the item in this photo for a home inventory, so that someone can search for it later. Ignore the background, the surface it lies on, hands, and any bag or box it sits in.
@@ -54,10 +54,10 @@ async function askVision(env, content, maxTokens = 300) {
 }
 
 export async function describeBag(env, images) {
-  const { bag, name, pattern, tags } = await askVision(env, [text(DESCRIBE_PROMPT), ...images.map(picture)]);
+  const { kind, name, pattern, tags } = await askVision(env, [text(DESCRIBE_PROMPT), ...images.map(picture)]);
   const clean = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
-  // unclear: the model saw no bag. It then has no name for it either.
-  return { name: clean(name, 200), description: clean(pattern, 2000), tags: Array.isArray(tags) ? tags : [], unclear: bag === false };
+  // unclear: the model could make nothing out. It then has no name for it either.
+  return { kind: kind === 'item' ? 'item' : 'bag', name: clean(name, 200), description: clean(pattern, 2000), tags: Array.isArray(tags) ? tags : [], unclear: kind === 'none' };
 }
 
 // The item in a photo, or with many every item in it: [{ name, quantity, keywords: [] }].

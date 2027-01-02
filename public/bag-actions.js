@@ -9,12 +9,14 @@ import { itemThumb } from './item-add.js';
 // A sheet along the bottom of the screen. Resolves like ask().
 const sheet = (html, opts) => ask(html, { ...opts, setup: (dlg) => { dlg.classList.add('sheet'); opts?.setup?.(dlg); } });
 
-// Resolves to 'photo', 'items', 'find' or nothing.
+// Resolves to 'photo', 'items', 'place', 'find' or nothing. An item holds nothing, so it offers a bag to go in instead.
 export const bagMenu = (bag) => sheet(`<form method="dialog" class="bag-menu">
   <h2>${esc(bag.name)}</h2>
   <button class="menu-btn" value="photo">${icon('camera', 26)}<span><strong>Photo and location</strong><span class="sub">Take its picture, then tap where it is now</span></span></button>
-  <button class="menu-btn" value="items">${icon('package-variant', 26)}<span><strong>Add or remove items</strong><span class="sub">${bag.items.length ? `${bag.items.length} listed` : 'Nothing listed yet'}</span></span></button>
-  <button class="menu-btn" value="find">${icon('qrcode-scan', 26)}<span><strong>Find or add another bag</strong><span class="sub">Point the camera at a bag or its label</span></span></button>
+  ${bag.kind === 'item'
+    ? `<button class="menu-btn" value="place">${icon('purse', 26)}<span><strong>${bag.container ? 'Move to another bag' : 'Put in a bag'}</strong><span class="sub">${bag.container ? `In ${esc(bag.container.name)}` : 'Not in a bag'}</span></span></button>`
+    : `<button class="menu-btn" value="items">${icon('package-variant', 26)}<span><strong>Add or remove items</strong><span class="sub">${bag.items.length ? `${bag.items.length} listed` : 'Nothing listed yet'}</span></span></button>`}
+  <button class="menu-btn" value="find">${icon('qrcode-scan', 26)}<span><strong>Find or add something else</strong><span class="sub">Point the camera at a bag, an item or a label</span></span></button>
   <button class="btn" value="">Close</button></form>`);
 
 // One picture from the live camera, or from the phone's own camera when that is blocked. Null if none was taken.

@@ -17,10 +17,10 @@ export async function uploadPhoto(code, blob) {
   return photo.key;
 }
 
-// Why a new bag made from these photos should wait for a look, or ''. Photos of one bag are fine if any is.
+// Why a new bag or item made from these photos should wait for a look, or ''. Photos of one thing are fine if any is.
 export async function reviewReason(blobs, suggestion) {
   if ((await Promise.all(blobs.map(isBlurry))).every(Boolean)) return 'Blurry photo';
-  return suggestion?.unclear ? 'No bag in the photo' : '';
+  return suggestion?.unclear ? "Can't tell what it is" : '';
 }
 
 // extra: { location, room, status, tags: [], review } applied on top of the suggestion.
@@ -28,7 +28,8 @@ export async function createBag(suggestion, extra = {}) {
   const { bag } = await api('/api/bags', {
     method: 'POST',
     json: {
-      name: suggestion?.name || 'Unnamed bag',
+      name: suggestion?.name || (suggestion?.kind === 'item' ? 'Unnamed item' : 'Unnamed bag'),
+      kind: suggestion?.kind,
       description: suggestion?.description || '',
       ...extra,
       tags: [...(extra.tags || []), ...(suggestion?.tags || [])],

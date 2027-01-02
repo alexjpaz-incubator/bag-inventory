@@ -14,9 +14,9 @@ const finished = (job) => job.status === 'new' || job.status === 'added';
 function content(job) {
   if (job.status === 'failed') return { title: 'Not saved. Tap to try again', sub: job.error };
   if (finished(job) && job.isNew && job.bag.review) return { title: 'Needs a look', sub: job.bag.review };
-  if (finished(job)) return { title: job.isNew ? 'New Bag!' : 'Found!', sub: job.bag.name };
+  if (finished(job)) return { title: !job.isNew ? 'Found!' : job.bag.kind === 'item' ? 'New Item!' : 'New Bag!', sub: job.bag.name };
   if (job.status === 'waiting') return { title: 'Waiting…', busy: true };
-  return { title: job.isNew ? 'New bag. Saving…' : 'Looking…', busy: true };
+  return { title: job.isNew ? 'New one. Saving…' : 'Looking…', busy: true };
 }
 
 function draw(job, el) {

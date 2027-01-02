@@ -98,7 +98,7 @@ export function setupPages(tabs, pager, card) {
       resized.observe(page);
     }
     tabs.hidden = !lists;
-    tabs.innerHTML = lists ? `${[{ name: 'All bags' }, ...lists].map((l, i) =>
+    tabs.innerHTML = lists ? `${[{ name: 'Everything' }, ...lists].map((l, i) =>
       `<a class="tag" href="${l.id ? `/?list=${l.id}` : '/'}" data-page="${i}"><span>${esc(l.name)}</span></a>`).join('')}
       <a class="tag planned" href="/lists/new" data-link>${icon('plus')}New list</a>` : '';
     const id = new URLSearchParams(location.search).get('list');
